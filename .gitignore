@@ -176,3 +176,5 @@ dist
 
 .env*
 index
+# Locally compiled native addon
+/build/

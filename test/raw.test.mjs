@@ -5,7 +5,7 @@ import { constants, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import * as raw from '../raw.js'
+import * as raw from 'tailscale-js/libtailscale'
 import { startControl } from './fixtures/control.mjs'
 
 test('legacy subpath returns tagged results and native errno constants', () => {

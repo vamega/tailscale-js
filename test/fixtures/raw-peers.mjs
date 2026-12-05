@@ -3,7 +3,7 @@ import { closeSync, readSync, writeSync } from 'node:fs'
 import { isIPv4, isIPv6 } from 'node:net'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
-import * as raw from '../../raw.js'
+import * as raw from 'tailscale-js/libtailscale'
 
 const [, , controlURL, dir, authKey] = process.argv
 function value(result) {

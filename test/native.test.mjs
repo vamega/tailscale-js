@@ -14,7 +14,7 @@ import { startControl } from './fixtures/control.mjs'
 
 // libtailscale reads the environment when its Go runtime initializes.
 process.env.TS_NO_LOGS_NO_SUPPORT = 'true'
-const { TailscaleNode } = await import('../node.js')
+const { TailscaleNode } = await import('tailscale-js')
 
 async function withTailnet(run, { authKey } = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'tailscale-js-'))

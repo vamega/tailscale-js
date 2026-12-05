@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { createServer } from 'node:net'
 import { setTimeout as delay } from 'node:timers/promises'
-import { TailscaleNode } from '../../node.js'
+import { TailscaleNode } from 'tailscale-js'
 
 // Hold the control request open so up or dial must wait for initial enrollment.
 // The parent enforces the deadline externally, including a stuck native call.

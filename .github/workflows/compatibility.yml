@@ -144,5 +144,11 @@ jobs:
           name: candidate
       - name: Use the baseline addon with the candidate shared library
         run: npm test && npm run test:bun
+      - name: Repeat concurrent peer startup and traffic in fresh Node processes
+        run: |
+          for trial in 1 2 3; do
+            echo "Peer startup trial $trial"
+            node --test --test-name-pattern='real peers exchange binary streams' test/native.test.mjs
+          done
       - name: Rebuild against the candidate headers and retest
         run: npm run build && npm test && npm run test:bun

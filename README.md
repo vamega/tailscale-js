@@ -11,7 +11,17 @@ cd tailscale-js
 npm run build
 ```
 
-This builds `build/tailscale.node` for the current OS and architecture. The devshell provides the Node headers, C++17 compiler, and libtailscale at commit `da5e102031f151a30e3534766ac23a903cc6f79d`. Outside the shell, point `NODE_INCLUDE_DIR` at the directory containing `node_api.h`, `LIBTAILSCALE_INCLUDE_DIR` at the directory containing `tailscale.h`, and `LIBTAILSCALE_SO_PATH` at the matching shared library. The addon loader also accepts `LIBTAILSCALE_PATH`. Package archives contain native source; build the addon in the installed package directory or point `TAILSCALE_JS_ADDON_PATH` at an absolute path to an already-built addon. Compiled Bun applications can use the same two path variables to load external sidecars.
+This builds `build/tailscale.node` for the current OS and architecture. The devshell pins libtailscale so developers, CI and packaged builds can reproduce a known combination of headers, implementation and Go dependencies. At runtime the addon loads a shared library and resolves its required C symbols. A different build must provide compatible signatures, ownership and behavior for those functions. Checking the symbols catches missing functions. Run the integration suite when changing the library.
+
+Outside the shell, set `NODE_INCLUDE_DIR` to the directory containing `node_api.h` and `LIBTAILSCALE_INCLUDE_DIR` to the directory containing `tailscale.h`. The default npm archive ships native source. Build it in the installed package directory or set `TAILSCALE_JS_ADDON_PATH` to the absolute path of a prebuilt addon.
+
+The loader selects the first applicable libtailscale when it first opens a node:
+
+1. A nonempty `LIBTAILSCALE_SO_PATH`, then `LIBTAILSCALE_PATH`. Either can point to a Nix store library.
+2. A `libtailscale.so` (Linux) or `libtailscale.dylib` (macOS) beside the selected `.node` addon.
+3. The same filename in the platform dynamic linker's search path.
+
+An invalid override or broken sidecar reports its path and stops the load. Set the environment before starting the process, including its workers.
 
 The native code targets Linux and macOS. The workspace provides a Linux development and test environment.
 

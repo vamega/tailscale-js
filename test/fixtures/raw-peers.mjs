@@ -1,0 +1,73 @@
+import assert from 'node:assert/strict'
+import { closeSync, readSync, writeSync } from 'node:fs'
+import { isIPv4, isIPv6 } from 'node:net'
+import { join } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
+import * as raw from '../../raw.js'
+
+const [, , controlURL, dir, authKey] = process.argv
+function value(result) {
+  assert.equal(result.success, true, result.error)
+  return result.value
+}
+
+const server = raw.tailscale_new()
+const client = raw.tailscale_new()
+const descriptors = []
+try {
+  for (const [node, name] of [[server, 'raw-server'], [client, 'raw-client']]) {
+    value(raw.tailscale_set_logfd(node, -1))
+    value(raw.tailscale_set_dir(node, join(dir, name)))
+    value(raw.tailscale_set_hostname(node, name))
+    value(raw.tailscale_set_control_url(node, controlURL))
+    value(raw.tailscale_set_authkey(node, authKey))
+    value(raw.tailscale_set_ephemeral(node, true))
+    value(raw.tailscale_up(node))
+    assert.equal(raw.tailscale_set_hostname(node, 'too-late').success, false)
+  }
+  const status = JSON.parse(value(raw.tailscale_status_json(server)))
+  assert.equal(status.Self.HostName, 'raw-server')
+  assert.deepEqual(value(raw.tailscale_cert_domains(server)), { domains: status.CertDomains ?? [] })
+  const loopback = value(raw.tailscale_loopback(server))
+  assert.equal(loopback.proxyCredential.length, 32)
+  assert.equal(loopback.localAPICredential.length, 32)
+  assert.match(loopback.address, /:\d+$/)
+
+  const serverIP = value(raw.tailscale_getips(server)).find(isIPv4)
+  const clientIP = value(raw.tailscale_getips(client)).find(isIPv4)
+  assert.ok(serverIP && clientIP)
+  const listener = value(raw.tailscale_listen(server)) // defaults to TCP port 1999
+  descriptors.push(listener)
+  assert.deepEqual(raw.tailscale_accept_nonblocking(listener), { success: false, error: 'EAGAIN' })
+  const dialed = value(raw.tailscale_dial(client, { addr: `${serverIP}:1999` }))
+  descriptors.push(dialed)
+  const accepted = value(raw.tailscale_accept(listener))
+  descriptors.push(accepted)
+  assert.equal(value(raw.tailscale_getremoteaddr(listener, accepted)), clientIP)
+  const octet = Buffer.alloc(1)
+  assert.equal(writeSync(dialed, Buffer.from([0xff])), 1)
+  assert.equal(readSync(accepted, octet), 1)
+  assert.equal(octet[0], 0xff)
+  assert.equal(writeSync(accepted, Buffer.from([0x00])), 1)
+  assert.equal(readSync(dialed, octet), 1)
+  assert.equal(octet[0], 0x00)
+
+  const serverV6 = value(raw.tailscale_getips(server)).find(isIPv6)
+  const clientV6 = value(raw.tailscale_getips(client)).find(isIPv6)
+  assert.ok(serverV6 && clientV6)
+  descriptors.push(value(raw.tailscale_dial(client, { addr: `[${serverV6}]:1999` })))
+  const deadline = performance.now() + 5_000
+  let ready
+  do {
+    ready = raw.tailscale_accept_nonblocking(listener)
+    if (ready.success || ready.error !== 'EAGAIN') break
+    await delay(10)
+  } while (performance.now() < deadline)
+  const peerV6 = value(ready)
+  descriptors.push(peerV6)
+  assert.equal(value(raw.tailscale_getremoteaddr(listener, peerV6)), clientV6)
+} finally {
+  for (const fd of descriptors.reverse()) closeSync(fd)
+  value(raw.tailscale_close(client))
+  value(raw.tailscale_close(server))
+}

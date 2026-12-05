@@ -108,9 +108,11 @@ struct Call {
     // An unclaimed descriptor is closed if JS cannot receive the result.
     bool ownsResult = false;
     int waitFd = -1;
-    napi_deferred deferred{};
+    napi_env env{};
+    napi_ref callback{};
     std::thread worker;
     ~Call() {
+        if (callback) napi_delete_reference(env, callback);
         if (ownsResult && result >= 0) ::close(result);
         if (waitFd >= 0) ::close(waitFd);
     }
@@ -223,6 +225,10 @@ void cleanup(void* data) {
         ::close(fd);
     }
     for (auto& [key, job] : state.jobs) {
+        // Promise ownership stays in JS. Release the completion callback without
+        // invoking JS once teardown starts, even if the native request is pending.
+        napi_delete_reference(job->env, job->callback);
+        job->callback = nullptr;
         // The duplicated fd cannot be reused until this job is destroyed.
         if (job->waitFd >= 0) shutdown(job->waitFd, SHUT_RDWR);
         if (job->op != "up" && job->op != "dial") job->worker.join();
@@ -248,32 +254,38 @@ void complete(napi_env env, napi_value, void* context, void* data) {
     job->worker.join();
     if (state.jobs.empty()) napi_unref_threadsafe_function(env, state.completions);
     if (job->op == "close") state.servers.erase(job->handle);
+    napi_value callback, undef;
+    // A terminating Worker may already forbid JS execution.
+    if (napi_get_reference_value(env, job->callback, &callback) != napi_ok ||
+        napi_get_undefined(env, &undef) != napi_ok) return;
+    napi_value args[] = {undef, undef};
     try {
-        if (!job->error.empty()) {
-            check(napi_reject_deferred(env, job->deferred, jsError(env, job->error)));
-            return;
-        }
-        auto value = job->value(env);
-        if (job->op == "listen") state.listeners.insert(job->result);
-        check(napi_resolve_deferred(env, job->deferred, value));
-        job->ownsResult = false;
+        if (job->error.empty()) {
+            args[1] = job->value(env);
+            if (job->op == "listen") state.listeners.insert(job->result);
+        } else args[0] = jsError(env, job->error);
     } catch (const std::exception& error) {
-        if (job->op == "listen") state.listeners.erase(job->result);
-        // In particular, a terminating Worker may already forbid JS execution.
-        napi_value message, failure;
-        if (napi_create_string_utf8(env, error.what(), NAPI_AUTO_LENGTH, &message) == napi_ok &&
-            napi_create_error(env, nullptr, message, &failure) == napi_ok)
-            napi_reject_deferred(env, job->deferred, failure);
+        napi_value message;
+        if (napi_create_string_utf8(env, error.what(), NAPI_AUTO_LENGTH, &message) != napi_ok ||
+            napi_create_error(env, nullptr, message, &args[0]) != napi_ok) return;
     }
+    if (napi_call_function(env, undef, callback, 2, args, nullptr) == napi_ok && args[0] == undef)
+        job->ownsResult = false;
+    else if (job->op == "listen") state.listeners.erase(job->result);
 }
 
 template<bool async>
 napi_value invoke(napi_env env, napi_callback_info info) {
     try {
-        size_t argc = 5;
-        napi_value argv[5];
+        size_t argc = 6;
+        napi_value argv[6];
         void* context = nullptr;
         check(napi_get_cb_info(env, info, &argc, argv, nullptr, &context));
+        if constexpr (async) {
+            napi_valuetype type;
+            if (!argc || napi_typeof(env, argv[--argc], &type) != napi_ok || type != napi_function)
+                throw std::invalid_argument("expected completion callback");
+        }
         auto& state = *static_cast<Environment*>(context);
         if (!argc || !api.ts_errmsg) throw std::invalid_argument("libtailscale is not loaded");
         auto job = std::make_unique<Call>();
@@ -309,8 +321,8 @@ napi_value invoke(napi_env env, napi_callback_info info) {
             job->waitFd = fcntl(job->handle, F_DUPFD_CLOEXEC, 3);
             if (job->waitFd < 0) throw std::runtime_error(strerror(errno));
         }
-        napi_value promise;
-        check(napi_create_promise(env, &job->deferred, &promise));
+        job->env = env;
+        check(napi_create_reference(env, argv[argc], 1, &job->callback));
         Call* pending = job.get();
         state.jobs.emplace(pending, std::move(job));
         try {
@@ -325,7 +337,7 @@ napi_value invoke(napi_env env, napi_callback_info info) {
             if (state.jobs.empty()) napi_unref_threadsafe_function(env, state.completions);
             throw;
         }
-        return promise;
+        return nullptr;
     } catch (const std::exception& e) {
         napi_throw_error(env, nullptr, e.what());
         return nullptr;
@@ -348,7 +360,7 @@ NAPI_MODULE_INIT() {
         napi_property_descriptor methods[] = {
             {"open", nullptr, openLibrary, nullptr, nullptr, nullptr, napi_default, nullptr},
             {"call", nullptr, invoke<false>, nullptr, nullptr, nullptr, napi_default, context},
-            {"callAsync", nullptr, invoke<true>, nullptr, nullptr, nullptr, napi_default, context},
+            {"request", nullptr, invoke<true>, nullptr, nullptr, nullptr, napi_default, context},
         };
         check(napi_define_properties(env, exports, 3, methods));
         return exports;

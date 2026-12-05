@@ -29,6 +29,13 @@ export function loadBinding() {
   } catch (cause) {
     throw new Error(`Could not load libtailscale from ${library}. Set LIBTAILSCALE_SO_PATH to a compatible shared library. ${cause.message}`, {cause})
   }
-  binding = addon
+  binding = {
+    call: addon.call,
+    callAsync(...args) {
+      return new Promise((resolve, reject) => {
+        addon.request(...args, (error, value) => error ? reject(error) : resolve(value))
+      })
+    },
+  }
   return binding
 }

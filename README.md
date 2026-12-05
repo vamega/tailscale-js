@@ -89,4 +89,6 @@ Build the Node-API addon and use the matching upstream libtailscale shared libra
 
 ## Test
 
-Inside the devshell, run `npm test` and `npm run test:bun` after building the addon. The suites start a local control server and real tsnet peers. They require permission to open TCP and UDP sockets on loopback. No personal Tailscale account or auth key is required.
+Inside the devshell, run `npm ci --ignore-scripts`, `npm run build`, `npm test` and `npm run test:bun`. The suites start a loopback coordination server, DERP relay, STUN endpoint and real tsnet peers with temporary identities. They need local sockets. Enrollment and traffic use this private fixture with no personal Tailscale account or auth key.
+
+Two Hegel properties run 40 examples each on each runtime. One generates operations on two independently opened listeners, including pending accepts, close and rebind. The other checks a fragmented request and a separately generated reply written after EOF, using offset buffer views and IPv4/IPv6. Set `HEGEL_SEED` to repeat a run. When a property fails, Hegel prints the minimized example and its replay instructions.

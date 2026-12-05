@@ -10,38 +10,7 @@ import { promisify } from 'node:util'
 import { fileURLToPath } from 'node:url'
 import { test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
-import { startControl } from './fixtures/control.mjs'
-
-// libtailscale reads the environment when its Go runtime initializes.
-process.env.TS_NO_LOGS_NO_SUPPORT = 'true'
-const { TailscaleNode } = await import('tailscale-js')
-
-async function withTailnet(run, { authKey } = {}) {
-  const dir = await mkdtemp(join(tmpdir(), 'tailscale-js-'))
-  const nodes = []
-  let control
-  try {
-    control = await startControl({ authKey })
-    function createNode(hostname, options = {}) {
-      const node = new TailscaleNode({
-        hostname, dir: join(dir, hostname), controlURL: control.url, logFD: -1, ...options,
-      })
-      nodes.push(node)
-      return node
-    }
-    return await run(createNode)
-  } finally {
-    try {
-      await Promise.all(nodes.map(node => node.close()))
-    } finally {
-      try {
-        await control?.close()
-      } finally {
-        await rm(dir, { recursive: true, force: true })
-      }
-    }
-  }
-}
+import { TailscaleNode, withTailnet } from './fixtures/tailnet.mjs'
 
 test('configuration rejects embedded NULs, invalid types and invalid descriptor numbers', () => {
   for (const option of ['authKey', 'controlURL', 'dir', 'hostname']) {

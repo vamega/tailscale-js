@@ -49,5 +49,8 @@
   "os": [
     "linux",
     "darwin"
-  ]
+  ],
+  "devDependencies": {
+    "@hegeldev/hegel": "0.6.3"
+  }
 }

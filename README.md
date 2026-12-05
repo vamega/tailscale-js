@@ -27,6 +27,12 @@ Workers that use the same loaded addon share its choice. A missing file can be s
 
 The native code targets Linux and macOS. The workspace provides a Linux development and test environment.
 
+## Bundle a native npm archive
+
+Run `node tools/pack-native.mjs ./dist` in this checkout after building the addon. It writes a target-specific archive alongside any source archive. Install it with `npm install ./dist/<archive>.tgz` or `bun add ./dist/<archive>.tgz`. It contains the same JS, TypeScript declarations and native source, plus the addon, an adjacent libtailscale, its SHA-256 and its license. The consumer can install offline with lifecycle scripts disabled. The library path override still takes precedence. To package a custom libtailscale build, set `LIBTAILSCALE_SO_PATH` and `LIBTAILSCALE_LICENSE` to its shared object and license.
+
+The filename and npm manifest identify the build host's OS, architecture and Linux libc family. Native libraries also require a compatible ABI and dynamic loader. Nix-built archives can refer to their Nix store closure. For broadly distributed binaries, build on the oldest supported target image and test the exact archive there and on newer targets. The packaged edition is marked private to prevent accidental publication over the source package. To exercise fresh npm and Bun installations locally, run `bash test/package/install.sh`.
+
 ## Use a machine
 
 ```js

@@ -1,0 +1,52 @@
+name: Build a libtailscale revision
+description: Build from the selected revision and expose its library and headers to subsequent steps.
+inputs:
+  revision:
+    required: true
+    description: Full commit SHA from tailscale/libtailscale
+  name:
+    required: true
+    description: Build directory name (baseline or candidate)
+  fixture:
+    default: 'false'
+    description: Also build the loopback control server against this revision
+runs:
+  using: composite
+  steps:
+    - uses: actions/checkout@v4
+      with:
+        repository: tailscale/libtailscale
+        ref: ${{ inputs.revision }}
+        path: .upstream/${{ inputs.name }}
+        persist-credentials: false
+    - uses: actions/setup-go@v6
+      with:
+        go-version-file: .upstream/${{ inputs.name }}/go.mod
+        cache-dependency-path: .upstream/${{ inputs.name }}/go.sum
+    - shell: bash
+      working-directory: .upstream/${{ inputs.name }}
+      env:
+        LABEL: ${{ inputs.name }}
+        FIXTURE: ${{ inputs.fixture }}
+        REVISION: ${{ inputs.revision }}
+        CGO_ENABLED: '1'
+      run: |
+        set -euo pipefail
+        test "$(git rev-parse HEAD)" = "$REVISION"
+        out="$RUNNER_TEMP/libtailscale-$LABEL"
+        mkdir -p "$out"
+        # Upstream's Makefile supplies the macOS deployment target.
+        make shared
+        ext=so
+        if [[ "$RUNNER_OS" = macOS ]]; then ext=dylib; fi
+        cp libtailscale.so "$out/libtailscale.$ext"
+        cp tailscale.h LICENSE "$out/"
+        if [[ "$FIXTURE" = true ]]; then
+          go test -trimpath -c -o "$out/tstestcontrol" "$GITHUB_WORKSPACE/nix/control_test.go"
+          echo "TSTESTCONTROL=$out/tstestcontrol" >> "$GITHUB_ENV"
+        fi
+        {
+          echo "LIBTAILSCALE_PATH=$out/libtailscale.$ext"
+          echo "LIBTAILSCALE_INCLUDE_DIR=$out"
+          echo "LIBTAILSCALE_LICENSE=$out/LICENSE"
+        } >> "$GITHUB_ENV"

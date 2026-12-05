@@ -4,10 +4,11 @@ Run a Tailscale machine inside a Node.js or Bun process. The same POSIX Node-API
 
 ## Build
 
-From the workspace root, enter `nix develop path:./nix` (or use `direnv allow`) and run:
+From a standalone checkout on Linux, enter the pinned devshell and build. With a configured direnv hook, `direnv allow` activates the same default shell.
 
 ```sh
-cd tailscale-js
+nix develop path:./nix
+npm ci --ignore-scripts
 npm run build
 ```
 
@@ -25,7 +26,7 @@ An invalid override or broken sidecar reports its path and stops the load. Set t
 
 Workers that use the same loaded addon share its choice. A missing file can be supplied and retried. Once a Go shared library has loaded, its runtime may have active threads. An image missing required symbols stays loaded and reports the missing symbol on subsequent attempts. Restart with the corrected library in that case.
 
-The native code targets Linux and macOS. The workspace provides a Linux development and test environment.
+Select another Node major with `nix develop path:./nix#node22`, `#node24` or `#node26`. The lockfile records the native source and toolchain, including Bun. For a historical Bun, select a compatible nixpkgs snapshot using `--override-input runtimes github:NixOS/nixpkgs/<revision>`. When that runtime uses an older libc, pin `nixpkgs` itself to a compatible toolchain and build the native artifacts there. Mixing a new native binary with an older loader can fail before JavaScript starts. Changing the Go dependency tree may also require updating the native derivation's vendor hash and Go toolchain.
 
 ## Bundle a native npm archive
 

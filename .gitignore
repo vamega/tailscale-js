@@ -175,6 +175,8 @@ dist
 .DS_Store
 
 .env*
+!.envrc
+.direnv/
 index
 # Locally compiled native addon
 /build/

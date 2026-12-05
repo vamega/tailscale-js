@@ -32,6 +32,8 @@ struct API {
 };
 API api{};
 std::once_flag initialized;
+void* loadedLibrary{};
+std::string loadedPath, incompatibleSymbol;
 
 void check(napi_status result) {
     if (result != napi_ok) throw std::runtime_error("Node-API call failed");
@@ -71,14 +73,28 @@ napi_value openLibrary(napi_env env, napi_callback_info info) {
         const std::string path = stringArg(env, argv[0]);
         std::call_once(initialized, [&] {
             // Go shared objects own running threads and must remain loaded.
-            void* handle = dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL);
-            if (!handle) throw std::runtime_error(dlerror());
+            loadedPath = path;
+            loadedLibrary = dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL);
+            if (!loadedLibrary) throw std::runtime_error(dlerror());
+            API candidate{};
 #define RESOLVE(name) \
-            api.ts_##name = reinterpret_cast<decltype(api.ts_##name)>(dlsym(handle, "tailscale_" #name)); \
-            if (!api.ts_##name) throw std::runtime_error("libtailscale missing tailscale_" #name);
+            candidate.ts_##name = reinterpret_cast<decltype(api.ts_##name)>(dlsym(loadedLibrary, "tailscale_" #name)); \
+            if (!candidate.ts_##name) { incompatibleSymbol = "tailscale_" #name; return; }
             TS_SYMBOLS(RESOLVE)
 #undef RESOLVE
+            api = candidate;
         });
+        // A Go c-shared image may start runtime threads at dlopen(), even when
+        // incompatible. Pin a single image and remember its ABI check result.
+        if (!incompatibleSymbol.empty())
+            throw std::runtime_error("libtailscale missing " + incompatibleSymbol + " in " + loadedPath +
+                                     "; restart the process with a compatible library");
+        if (path != loadedPath) {
+            void* existing = dlopen(path.c_str(), RTLD_NOW | RTLD_NOLOAD);
+            if (existing) dlclose(existing); // release only this NOLOAD reference
+            if (existing != loadedLibrary)
+                throw std::runtime_error("another libtailscale is already loaded from " + loadedPath);
+        }
         return nullptr;
     } catch (const std::exception& e) {
         napi_throw_error(env, nullptr, e.what());

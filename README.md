@@ -23,6 +23,8 @@ The loader selects the first applicable libtailscale when it first opens a node:
 
 An invalid override or broken sidecar reports its path and stops the load. Set the environment before starting the process, including its workers.
 
+Workers that use the same loaded addon share its choice. A missing file can be supplied and retried. Once a Go shared library has loaded, its runtime may have active threads. An image missing required symbols stays loaded and reports the missing symbol on subsequent attempts. Restart with the corrected library in that case.
+
 The native code targets Linux and macOS. The workspace provides a Linux development and test environment.
 
 ## Use a machine

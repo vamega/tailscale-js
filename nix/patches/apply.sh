@@ -16,4 +16,5 @@ fi
 patch -f -F 0 -p1 < "$patches/common/connection-cleanup.patch"
 if [[ "$2" == darwin ]]; then
   patch -f -F 0 -p1 < "$patches/darwin/queued-listeners.patch"
+  patch -f -F 0 -p1 < "$patches/darwin/bridge-nonblocking.patch"
 fi

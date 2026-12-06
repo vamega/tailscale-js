@@ -1,0 +1,19 @@
+--- a/tailscale.go
++++ b/tailscale.go
+@@ -548,6 +548,16 @@
+ 	if err != nil {
+ 		return -1, err
+ 	}
++	// Let the Go runtime poll this end of the socketpair on Darwin. A
++	// blocking AF_UNIX read can otherwise miss a peer's write shutdown.
++	if runtime.GOOS == "darwin" {
++		if err := syscall.SetNonblock(fds[1], true); err != nil {
++			syscall.Close(fds[0])
++			syscall.Close(fds[1])
++			netConn.Close()
++			return -1, err
++		}
++	}
+ 	r := os.NewFile(uintptr(fds[1]), "socketpair-r")
+ 	c := &conn{s: s.s, c: netConn, r: r}
+ 	fdC := C.int(fds[0])

@@ -30,7 +30,7 @@ Select another Node major with `nix develop path:./nix#node22`, `#node24` or `#n
 
 The packaged native library includes a backport of James Yong’s connection cleanup fix for descriptor reuse. The source builder, Nix, Docker’s default build and the Debian portable archive all apply the same pinned patch series. The upstream candidate jobs and Docker builds that select a different revision exercise pristine sources. Selecting a shared library with `LIBTAILSCALE_SO_PATH` loads that file directly. [Upstream change and regression test](https://github.com/tailscale/libtailscale/pull/69)
 
-To build the pinned native library from its Git checkout on Linux or macOS, run:
+To build the pinned native library on Linux or macOS, first check out the libtailscale commit in `nix/patches/base-revision`. The npm archive includes the same release patch series and tests as the bindings checkout.
 
 ```sh
 bash scripts/build-libtailscale.sh ../libtailscale build/native --test
@@ -45,7 +45,7 @@ npm run build
 
 The Linux compatibility matrix starts at Node 22.0.0 and Bun 1.4.4. On Linux x64, Bun 1.4.2 and 1.4.3 hung while terminating a worker with an outstanding native accept. Bun 1.4.4 completed that regression test and the full suite.
 
-On macOS arm64, the unmodified `da5e102` libtailscale can lose queued bytes when a peer half-closes before its socket descriptor reaches the receiving application. The packaged Darwin build retains descriptors across that handoff while allowing a listener to queue multiple connections. With `--test`, the source builder runs the queued C API, teardown and partial-record regressions from the bindings checkout. When updating the pin, use the pristine candidate job to check whether upstream has fixed the issue and the local patch can be retired. [Raw C API reproducer](https://github.com/vamega/tailscale-js/blob/834aa21/test/macos-stream-probe.md)
+On macOS arm64, the unmodified `da5e102` libtailscale can lose queued bytes when a peer half-closes before its socket descriptor reaches the receiving application. The packaged Darwin build retains descriptors across that handoff while allowing a listener to queue multiple connections. With `--test`, the source builder runs the queued C API, teardown and partial-record regressions before installing the library. When updating the pin, use the pristine candidate job to check whether upstream has fixed the issue and the local patch can be retired. [Raw C API reproducer](https://github.com/vamega/tailscale-js/blob/834aa21/test/macos-stream-probe.md)
 
 The GitHub Actions workflow builds a baseline addon on each host and runs it on Node 22.0.0, current 22.x, 24.x and 26.x, the newest Node release, and Bun 1.4.4 and latest. Its runner matrix covers Linux x64, Linux arm64 and macOS arm64. Pushes to main and pull requests exercise the baseline, and a weekly run picks up runtime releases. The Linux Nix job also exercises the standalone pinned shell.
 

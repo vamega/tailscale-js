@@ -29,6 +29,7 @@
     "*.d.ts",
     "native",
     "nix/patches",
+    "test/darwin",
     "scripts",
     "README.md"
   ],

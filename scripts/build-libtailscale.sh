@@ -34,7 +34,7 @@ git -C "$1" archive "$revision" | tar -xf - -C "$work"
     if [[ "$platform" = darwin ]]; then
       node "$root/test/darwin/run.mjs" "$work" --packaged
     else
-      go test -count=1 -timeout=2m -run='^TestConnCleanupAfterFDReuse$' .
+      go test -count=1 -timeout=2m -run='^(TestConnCleanupAfterFDReuse|TestConnSetupClosesOnEMFILE)$' .
     fi
   fi
 )

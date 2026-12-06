@@ -1,19 +1,57 @@
 --- a/tailscale.go
 +++ b/tailscale.go
-@@ -548,6 +548,16 @@
- 	if err != nil {
+@@ -548,14 +548,25 @@
+ 		netConn.Close()
  		return -1, err
  	}
-+	// Let the Go runtime poll this end of the socketpair on Darwin. A
-+	// blocking AF_UNIX read can otherwise miss a peer's write shutdown.
+-	r := os.NewFile(uintptr(fds[1]), "socketpair-r")
++	bridgeFD := fds[1]
 +	if runtime.GOOS == "darwin" {
-+		if err := syscall.SetNonblock(fds[1], true); err != nil {
++		// A blocking Unix socket read on Darwin can sleep past a peer's
++		// SHUT_WR. Make only the Go end pollable before handing it to os.File.
++		if err := syscall.SetNonblock(bridgeFD, true); err != nil {
++			syscall.Close(bridgeFD)
 +			syscall.Close(fds[0])
-+			syscall.Close(fds[1])
 +			netConn.Close()
 +			return -1, err
 +		}
 +	}
- 	r := os.NewFile(uintptr(fds[1]), "socketpair-r")
++	r := os.NewFile(uintptr(bridgeFD), "socketpair-r")
  	c := &conn{s: s.s, c: netConn, r: r}
  	fdC := C.int(fds[0])
+ 	// Key cleanup by the Go-owned end: it stays open until connCleanup, so
+ 	// its number cannot be reused while this connection is alive. fdC is
+ 	// handed to C, which may close it at any time (TsnetListen closes it
+ 	// right after sendmsg), and its number is then often reused at once.
+-	fdGo := C.int(fds[1])
++	fdGo := C.int(bridgeFD)
+ 
+ 	conns.mu.Lock()
+ 	if conns.m == nil {
+@@ -580,15 +591,14 @@
+ 		r.Close()
+ 		netConn.Close()
+ 	}
+-	// the Shutdowns below must precede connCleanup: r.Fd() after Close
+-	// can return a reused fd number. Wait for both copy directions.
++	// Both half-closes finish while connCleanup still owns bridgeFD.
+ 	var copies sync.WaitGroup
+ 	copies.Add(2)
+ 	go func() {
+ 		defer copies.Done()
+ 		var b [1 << 16]byte
+ 		io.CopyBuffer(r, netConn, b[:])
+-		syscall.Shutdown(int(r.Fd()), syscall.SHUT_WR)
++		syscall.Shutdown(bridgeFD, syscall.SHUT_WR)
+ 		if cr, ok := netConn.(interface{ CloseRead() error }); ok {
+ 			cr.CloseRead()
+ 		}
+@@ -597,7 +607,7 @@
+ 		defer copies.Done()
+ 		var b [1 << 16]byte
+ 		io.CopyBuffer(netConn, r, b[:])
+-		syscall.Shutdown(int(r.Fd()), syscall.SHUT_RD)
++		syscall.Shutdown(bridgeFD, syscall.SHUT_RD)
+ 		if cw, ok := netConn.(interface{ CloseWrite() error }); ok {
+ 			cw.CloseWrite()
+ 		}

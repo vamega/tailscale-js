@@ -1,5 +1,5 @@
 diff --git a/tailscale.go b/tailscale.go
-index ceb86ab..ed6272d 100644
+index 2c2184a..77cdad9 100644
 --- a/tailscale.go
 +++ b/tailscale.go
 @@ -16,6 +16,7 @@ import (
@@ -53,7 +53,7 @@ index ceb86ab..ed6272d 100644
  	if !s.started {
  		// Server was never started, nothing to close.
  		return 0
-@@ -249,76 +269,106 @@ func TsnetListen(sd C.int, network, addr *C.char, listenerOut *C.int) C.int {
+@@ -249,75 +269,105 @@ func TsnetListen(sd C.int, network, addr *C.char, listenerOut *C.int) C.int {
  	sp := fds[1]
  	fdC := C.int(fds[0])
  
@@ -144,7 +144,7 @@ index ceb86ab..ed6272d 100644
 +			remote := netConn.RemoteAddr()
 +			if remote == nil {
 +				// A flow racing server shutdown may already be disconnected.
- 				netConn.Close()
++				netConn.Close()
  				continue
  			}
 -			ip := extractIP(netConn.RemoteAddr().String())
@@ -162,7 +162,6 @@ index ceb86ab..ed6272d 100644
 +				if s.s.Logf != nil {
 +					s.s.Logf("libtailscale.accept: newConn: %v", err)
 +				}
-+				netConn.Close()
  				continue
  			}
  			var addrRec [listenAddrLen]byte
@@ -197,7 +196,7 @@ index ceb86ab..ed6272d 100644
  		}
  	}()
  
-@@ -326,75 +376,103 @@ func TsnetListen(sd C.int, network, addr *C.char, listenerOut *C.int) C.int {
+@@ -325,75 +375,103 @@ func TsnetListen(sd C.int, network, addr *C.char, listenerOut *C.int) C.int {
  	return 0
  }
  
@@ -348,7 +347,7 @@ index ceb86ab..ed6272d 100644
  	ln.m[fd] = string(data[:addrLen])
  	ln.mu.Unlock()
  
-@@ -403,6 +481,67 @@ func TsnetAccept(listenerFd C.int, connOut *C.int) C.int {
+@@ -402,6 +480,67 @@ func TsnetAccept(listenerFd C.int, connOut *C.int) C.int {
  	return 0
  }
  
@@ -413,6 +412,6 @@ index ceb86ab..ed6272d 100644
 +	return received, nil
 +}
 +
- // newConn pumps netConn through a socketpair and returns the C side.
+ // newConn takes ownership of netConn, pumps it through a socketpair, and returns the C side.
  func newConn(s *server, netConn net.Conn) (C.int, error) {
  	fds, err := socketpair()

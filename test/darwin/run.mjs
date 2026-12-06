@@ -14,8 +14,8 @@ const source = resolve(directory)
 const tests = ['queued_test.go', 'tsnetctest/queued.go']
 let pattern = '^TestQueuedListeners$'
 if (mode === '--packaged') {
-  tests.push('receive_test.go', 'bridge_halfclose_test.go')
-  pattern = '^(TestQueuedListeners|TestReceiveConnShortRecord|TestConnCleanupAfterFDReuse|TestBridgeWriteEOF)$'
+  tests.push('receive_test.go', 'bridge_darwin_test.go')
+  pattern = '^(TestQueuedListeners|TestReceiveConnShortRecord|TestConnCleanupAfterFDReuse|TestDarwinBridgeHalfClose|TestConnSetupClosesOnEMFILE)$'
 }
 const work = mkdtempSync(join(tmpdir(), 'libtailscale-queued-tests-'))
 try {

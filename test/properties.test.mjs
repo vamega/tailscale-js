@@ -83,7 +83,21 @@ test('closing or accepting on one listener generation preserves other live liste
         const eof = once(socket, 'end')
         socket.on('data', chunk=>chunks.push(chunk))
         const received = eof.then(()=>Buffer.concat(chunks))
-        const snapshot = () => JSON.stringify({seq,trace,port:lane.port,gen:lane.generation,d:state(dialed),s:state(socket),parts:chunks.map(x=>x.toString('hex'))})
+        const sh = {}
+        const snapshot = () => JSON.stringify({seq,sh,trace,port:lane.port,gen:lane.generation,d:state(dialed),s:state(socket),parts:chunks.map(x=>x.toString('hex'))})
+        const handle = dialed._handle
+        if (handle && typeof handle.shutdown === 'function') {
+          const shutdown = handle.shutdown
+          handle.shutdown = function(req) {
+            const original = req.oncomplete
+            sh.called = true
+            req.oncomplete = function(...args) {
+              sh.async = args[0]
+              return Reflect.apply(original,this,args)
+            }
+            return sh.sync = shutdown.call(this,req)
+          }
+        }
         console.error('JSBEGIN',snapshot())
         const warn = setTimeout(()=>console.error('SLOW 3s',snapshot()),3000)
         const signal = setTimeout(()=>{if(!dialed.destroyed && !dialed.closed && nativeFDs.has(dialed)) loadBinding().call('probeSHUT',nativeFDs.get(dialed))},5500)

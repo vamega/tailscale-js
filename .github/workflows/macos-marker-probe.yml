@@ -9,7 +9,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runtime: [node,bun]
+        node: ['22.0.0','26.14.0']
     runs-on: macos-15
     timeout-minutes: 25
     steps:
@@ -23,7 +23,7 @@ jobs:
           fixture: 'true'
       - uses: actions/setup-node@v6
         with:
-          node-version: '22.0.0'
+          node-version: ${{ matrix.node }}
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: '1.4.4'
@@ -41,10 +41,10 @@ jobs:
           LIBTAILSCALE_SO_PATH: ${{ runner.temp }}/stream-probe/patched.dylib
         run: |
           for i in {1..9}; do
-            python3 test/bounded-run.py 90 "marker-$i" ${{ matrix.runtime }} ${{ matrix.runtime == 'node' && '--test --test-name-pattern="closing or accepting"' || 'test --test-name-pattern="closing or accepting"' }} ./test/properties.test.mjs || true
+            python3 test/bounded-run.py 90 "marker-$i" node --test --test-name-pattern='closing or accepting' ./test/properties.test.mjs || true
           done
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: macos-markers-${{ matrix.runtime }}
+          name: macos-markers-${{ matrix.node }}
           path: ${{ runner.temp }}/stream-probe/*.log

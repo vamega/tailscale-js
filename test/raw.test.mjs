@@ -32,7 +32,7 @@ test('legacy subpath returns tagged results and native errno constants', () => {
   }
 })
 
-test('synchronous raw operations exchange data across two real nodes', { timeout: 75_000 }, async () => {
+test('synchronous raw peers exchange descriptors and preserve legacy nonblocking polling behavior', { timeout: 75_000 }, async () => {
   const dir = await mkdtemp(join(tmpdir(), 'tailscale-js-raw-'))
   let control
   try {

@@ -4,6 +4,7 @@ import { isIPv4, isIPv6 } from 'node:net'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import * as raw from 'tailscale-js/libtailscale'
+import { checkLegacyPolling } from './legacy-polling.mjs'
 
 const [, , controlURL, dir, authKey] = process.argv
 function value(result) {
@@ -66,6 +67,8 @@ try {
   const peerV6 = value(ready)
   descriptors.push(peerV6)
   assert.equal(value(raw.tailscale_getremoteaddr(listener, peerV6)), clientV6)
+
+  await checkLegacyPolling(server, client)
 } finally {
   for (const fd of descriptors.reverse()) closeSync(fd)
   value(raw.tailscale_close(client))

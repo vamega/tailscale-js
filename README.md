@@ -140,7 +140,13 @@ Build the Node-API addon and use the matching upstream libtailscale shared libra
 
 Inside the devshell, run `npm ci --ignore-scripts`, `npm run build`, `npm test` and `npm run test:bun`. The suites start a loopback coordination server, DERP relay, STUN endpoint and real tsnet peers with temporary identities. They need local sockets. Enrollment and traffic use this private fixture with no personal Tailscale account or auth key.
 
-Two Hegel properties run 40 examples each on each runtime. One generates operations on two independently opened listeners, including pending accepts, close and rebind. The other checks a fragmented request and a separately generated reply written after EOF, using offset buffer views and IPv4/IPv6. Set `HEGEL_SEED` to repeat a run. When a property fails, Hegel prints the minimized example and its replay instructions.
+Each runtime runs 40 examples of each Hegel property.
+
+- Generate operations on two independently opened listeners, including pending accepts, close and rebind.
+- Send a fragmented request and a separate reply written after EOF, using offset buffer views and IPv4/IPv6.
+- Poll two raw listeners as a v0.4 consumer would. Each returned connection descriptor must belong to the selected listener and identify its sender, including when several connections queue before a poll. Run this check with `node --test test/raw.test.mjs` or `bun test ./test/raw.test.mjs`. [Original polling loop](https://github.com/mastermakrela/tailscale-js/blob/adb165fdc7d681b8132d3261e2ab82d1eb0893d1/src/tailscale_worker.ts#L191-L207)
+
+Set `HEGEL_SEED` to repeat a run. When a property fails, Hegel prints the minimized example and its replay instructions.
 
 For native failure checks on Linux with GCC, run these commands:
 

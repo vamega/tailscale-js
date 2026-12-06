@@ -6,6 +6,10 @@ permissions:
   contents: read
 jobs:
   marker:
+    strategy:
+      fail-fast: false
+      matrix:
+        runtime: [node,bun]
     runs-on: macos-15
     timeout-minutes: 25
     steps:
@@ -20,6 +24,9 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: '22.0.0'
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.4.4'
       - run: npm ci --ignore-scripts && npm run build
       - name: Apply receipt acknowledgement and build diagnostic library
         run: |
@@ -33,11 +40,11 @@ jobs:
         env:
           LIBTAILSCALE_SO_PATH: ${{ runner.temp }}/stream-probe/patched.dylib
         run: |
-          for i in {1..8}; do
-            python3 test/bounded-run.py 90 "marker-$i" node --test --test-name-pattern='closing or accepting' test/properties.test.mjs || true
+          for i in {1..9}; do
+            python3 test/bounded-run.py 90 "marker-$i" ${{ matrix.runtime }} ${{ matrix.runtime == 'node' && '--test --test-name-pattern="closing or accepting"' || 'test --test-name-pattern="closing or accepting"' }} ./test/properties.test.mjs || true
           done
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: macos-markers
+          name: macos-markers-${{ matrix.runtime }}
           path: ${{ runner.temp }}/stream-probe/*.log

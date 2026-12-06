@@ -1,3 +1,5 @@
+import { loadBinding } from '../binding.js'
+import { sockets as nativeFDs } from '../socket.js'
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { isIP } from 'node:net'
@@ -84,6 +86,7 @@ test('closing or accepting on one listener generation preserves other live liste
         const snapshot = () => JSON.stringify({seq,trace,port:lane.port,gen:lane.generation,d:state(dialed),s:state(socket),parts:chunks.map(x=>x.toString('hex'))})
         console.error('JSBEGIN',snapshot())
         const warn = setTimeout(()=>console.error('SLOW 3s',snapshot()),3000)
+        const signal = setTimeout(()=>{if(!dialed.destroyed && !dialed.closed && nativeFDs.has(dialed)) loadBinding().call('probeSHUT',nativeFDs.get(dialed))},5500)
         const alarm = setTimeout(()=>console.error('HANG 15s',snapshot()),15000)
 
         dialed.end(marker)
@@ -91,7 +94,7 @@ test('closing or accepting on one listener generation preserves other live liste
           const [value]=await Promise.race([received.then(bytes=>[bytes]),delay(16_000,null,{ref:false}).then(()=>{throw Error('marker timeout '+snapshot())})])
           console.error('JSEND',snapshot())
           assert.deepEqual(value,marker)
-        } finally { clearTimeout(warn); clearTimeout(alarm) }
+        } finally { clearTimeout(signal); clearTimeout(warn); clearTimeout(alarm) }
         socket.end()
         dialed.destroy()
         socket.destroy()

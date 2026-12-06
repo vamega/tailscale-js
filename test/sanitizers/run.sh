@@ -14,9 +14,6 @@ export TAILSCALE_JS_ADDON_PATH="$build/tailscale.node"
 export LC_ALL=C TS_NO_LOGS_NO_SUPPORT=true
 unset TS_AUTHKEY TS_AUTH_KEY
 
-# Bun's custom stack switching currently trips GCC ASan's internal
-# PlatformUnpoisonStacks check. The Bun run exercises the same suite with
-# UBSan while Node covers the shared addon under ASan, LSan, and UBSan.
 case "${1:-node}" in
   node)
     "$cxx" "${flags[@]}" -fsanitize=address,undefined native/addon.cc -o "$TAILSCALE_JS_ADDON_PATH" -ldl
@@ -37,8 +34,35 @@ case "${1:-node}" in
     "${sanitized[@]}" node --test "${tests[@]}"
     ;;
   bun)
+    # ASan's no-return instrumentation encounters Bun's unaligned alternate
+    # signal stack when a C++ exception is thrown. Cover all error paths here.
     "$cxx" "${flags[@]}" -fsanitize=undefined native/addon.cc -o "$TAILSCALE_JS_ADDON_PATH" -ldl
     UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 bun test "${tests[@]}"
     ;;
-  *) echo 'usage: bash test/sanitizers/run.sh [node|bun]' >&2; exit 2 ;;
+  bun-memory)
+    "$cxx" "${flags[@]}" -fsanitize=address,undefined native/addon.cc -o "$TAILSCALE_JS_ADDON_PATH" -ldl
+    for source in address-canary leak-canary bun-checkpoint; do
+      "$cxx" "${flags[@]}" -fsanitize=address "test/sanitizers/$source.cc" -o "$build/$source.node"
+    done
+    asan=$("$cxx" -print-file-name=libasan.so)
+    if [[ ! -f "$asan" ]]; then echo 'GCC libasan.so is required' >&2; exit 1; fi
+    sanitized=(env "LD_PRELOAD=$asan" DO_NOT_TRACK=1
+               ASAN_OPTIONS=detect_leaks=1:leak_check_at_exit=0:halt_on_error=1
+               LSAN_OPTIONS=exitcode=23 UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1)
+    for source in address-canary leak-canary; do
+      status=0
+      "${sanitized[@]}" bun -e 'require(process.argv[1]); require(process.argv[2])()' \
+        "$build/$source.node" "$build/bun-checkpoint.node" >"$build/$source.log" 2>&1 || status=$?
+      pattern='AddressSanitizer: heap-buffer-overflow'
+      if [[ $source == leak-canary ]]; then pattern='Direct leak of 73 byte(s)'; fi
+      if [[ $status -eq 0 ]] || ! grep -Fq "$pattern" "$build/$source.log"; then
+        cat "$build/$source.log" >&2
+        echo "Bun $source positive control failed (exit $status)" >&2
+        exit 1
+      fi
+    done
+    timeout 120s "${sanitized[@]}" bun test --test-name-pattern 'real peers exchange binary streams' ./test/native.test.mjs
+    timeout 90s "${sanitized[@]}" bun test/sanitizers/bun-workers.mjs "$build/bun-checkpoint.node"
+    ;;
+  *) echo 'usage: bash test/sanitizers/run.sh [node|bun|bun-memory]' >&2; exit 2 ;;
 esac

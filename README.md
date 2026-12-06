@@ -110,4 +110,12 @@ Inside the devshell, run `npm ci --ignore-scripts`, `npm run build`, `npm test` 
 
 Two Hegel properties run 40 examples each on each runtime. One generates operations on two independently opened listeners, including pending accepts, close and rebind. The other checks a fragmented request and a separately generated reply written after EOF, using offset buffer views and IPv4/IPv6. Set `HEGEL_SEED` to repeat a run. When a property fails, Hegel prints the minimized example and its replay instructions.
 
-For native failure checks on Linux with GCC, run `bash test/sanitizers/run.sh node` and `bash test/sanitizers/run.sh bun`. The Node run instruments the C++ addon with AddressSanitizer, LeakSanitizer and UndefinedBehaviorSanitizer. A deliberately leaking test addon verifies LSan actually detects a leak. The Bun run instruments the addon with UBSan. GCC ASan encounters an internal stack-handling error with the tested stock Bun runtime. The suites cover worker termination, failed startup, canceled enrollment and recovery from file descriptor exhaustion. Use Go heap profiles separately to measure retained allocations inside tsnet.
+For native failure checks on Linux with GCC, run these commands:
+
+```sh
+bash test/sanitizers/run.sh node
+bash test/sanitizers/run.sh bun
+bash test/sanitizers/run.sh bun-memory
+```
+
+Node exercises addon failures and worker teardown with AddressSanitizer, LeakSanitizer and UndefinedBehaviorSanitizer. Bun exercises the same failure paths with UBSan. Its separate memory suite uses ASan during real peer traffic and explicitly invokes LSan after terminating workers with pending accepts. It first verifies both detectors against deliberate faults. An explicit checkpoint matters because Bun can exit without running LSan's normal exit hook. GCC ASan encounters an internal alternate-stack error on Bun's C++ exception paths, which stay in the UBSan suite. Use Go heap profiles separately to measure retained allocations inside tsnet.

@@ -142,25 +142,17 @@ export class TailscaleNode {
     const signal = this.#stop.signal
     const local = await this.loopback()
     const stream = await localRequest(local, "watch-ipn-bus?mask=2", { signal })
-    const lines = createInterface({ input: stream })
-    let cancel
+    const lines = createInterface({ input: stream, signal })
     try {
-      await new Promise((resolve, reject) => {
-        cancel = () => reject(signal.reason)
-        signal.addEventListener("abort", cancel, { once: true })
-        signal.throwIfAborted()
-        lines.on("line", line => {
-          try {
-            const event = JSON.parse(line)
-            if (event.ErrMessage) reject(new Error(event.ErrMessage))
-            if (event.State === 6) resolve() // ipn.Running
-          } catch (error) { reject(error) }
-        })
-        stream.once("error", reject)
-        lines.once("close", () => reject(new Error("Tailscale enrollment watcher closed")))
-      })
+      signal.throwIfAborted()
+      for await (const line of lines) {
+        const event = JSON.parse(line)
+        if (event.ErrMessage) throw new Error(event.ErrMessage)
+        if (event.State === 6) return // ipn.Running
+      }
+      signal.throwIfAborted()
+      throw new Error("Tailscale enrollment watcher closed")
     } finally {
-      signal.removeEventListener("abort", cancel)
       lines.close()
       stream.destroy()
     }

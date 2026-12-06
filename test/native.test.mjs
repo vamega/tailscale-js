@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
-import { isIP } from 'node:net'
+import { createServer, isIP } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { once } from 'node:events'
@@ -62,6 +62,24 @@ for (const operation of ['up', 'dial']) {
     }
   })
 }
+
+test('up rejects when the LocalAPI enrollment stream is interrupted mid-response', { timeout: 10_000 }, async () => {
+  const local = createServer(socket => socket.once('data', () => {
+    // The advertised length requires another notification after this valid line.
+    socket.end('HTTP/1.1 200 OK\r\nContent-Length: 1000\r\nConnection: close\r\n\r\n{"State":2}\n')
+  }))
+  const node = new TailscaleNode({ logFD: -1 })
+  try {
+    local.listen(0, '127.0.0.1')
+    await once(local, 'listening')
+    node.status = async () => ({ BackendState: 'NeedsLogin' })
+    node.loopback = async () => ({ address: '127.0.0.1:' + local.address().port, localAPICredential: 'fixture' })
+    await assert.rejects(node.up(), /aborted|reset|closed/i)
+  } finally {
+    await node.close()
+    await new Promise(resolve => local.close(resolve))
+  }
+})
 
 test('persistent machine identity, IP list, allocated status JSON and loopback credentials', { timeout: 30_000 }, async () => {
   await withTailnet(async createNode => {

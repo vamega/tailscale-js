@@ -61,7 +61,14 @@ jobs:
           make -B shared
           LIBTAILSCALE_SO_PATH="$PWD/libtailscale.so" python3 "$GITHUB_WORKSPACE/test/bounded-run.py" 25 no-hold-raw node --test "$GITHUB_WORKSPACE/test/raw.test.mjs" || true
           cp "$RUNNER_TEMP/stream-probe/held.go" tailscale.go
-          go test -v -count=2 -run '^(TestQueuedListeners|TestReceiveConnShortRecord|TestConnCleanupAfterFDReuse)$' -timeout=100s . | tee "$RUNNER_TEMP/stream-probe/patched-go.log"
+          cp "$GITHUB_WORKSPACE/test/mac-queue/bridge_darwin_test.go" .
+          if go test -v -count=1 -run '^TestDarwinBridgeHalfClose$' . > "$RUNNER_TEMP/stream-probe/blocking-go.log" 2>&1; then
+            echo 'Blocking bridge unexpectedly satisfied the nonblocking regression.'
+            exit 1
+          fi
+          grep 'unexpected flags' "$RUNNER_TEMP/stream-probe/blocking-go.log"
+          git apply "$GITHUB_WORKSPACE/test/darwin-pollable-bridge.patch"
+          go test -v -count=2 -run '^(TestQueuedListeners|TestReceiveConnShortRecord|TestConnCleanupAfterFDReuse|TestDarwinBridgeHalfClose)$' -timeout=100s . | tee "$RUNNER_TEMP/stream-probe/patched-go.log"
           make -B shared
           cp libtailscale.so "$RUNNER_TEMP/stream-probe/retained.dylib"
       - name: Verify raw C API with bytes prequeued and unrelated Unix socket churn

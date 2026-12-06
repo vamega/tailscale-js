@@ -1,13 +1,6 @@
 import type { Serve, Server } from 'bun'
-
-export interface TailscaleConfig {
-  control_url?: string
-  auth_key?: string
-  ephemeral?: boolean
-  dir?: string
-  hostname?: string
-  port?: string | number
-}
+import type { TailscaleConfig } from './index.js'
+export type { TailscaleConfig } from './index.js'
 
 type OmitTransport<T> = T extends unknown ? Omit<T, 'unix' | 'fd' | 'reusePort' | 'ipv6Only' | 'tls'> : never
 type Routes<T, R extends string> = Extract<Serve.Options<T, R>, { routes: unknown }>['routes']

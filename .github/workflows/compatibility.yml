@@ -64,6 +64,7 @@ jobs:
           revision: ${{ needs.revisions.outputs.baseline }}
           name: baseline
           fixture: 'true'
+          packaged: 'true'
       # Build one addon per OS/architecture. Every runtime below loads the same binary.
       - uses: actions/setup-node@v6
         with:

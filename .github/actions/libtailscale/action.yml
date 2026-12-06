@@ -7,6 +7,9 @@ inputs:
   name:
     required: true
     description: Build directory name (baseline or candidate)
+  packaged:
+    default: 'false'
+    description: Apply the pinned release patch series
   fixture:
     default: 'false'
     description: Also build the loopback control server against this revision
@@ -28,6 +31,7 @@ runs:
       env:
         LABEL: ${{ inputs.name }}
         FIXTURE: ${{ inputs.fixture }}
+        PACKAGED: ${{ inputs.packaged }}
         REVISION: ${{ inputs.revision }}
         CGO_ENABLED: '1'
       run: |
@@ -35,12 +39,15 @@ runs:
         test "$(git rev-parse HEAD)" = "$REVISION"
         out="$RUNNER_TEMP/libtailscale-$LABEL"
         mkdir -p "$out"
-        # Upstream's Makefile supplies the macOS deployment target.
-        make shared
         ext=so
         if [[ "$RUNNER_OS" = macOS ]]; then ext=dylib; fi
-        cp libtailscale.so "$out/libtailscale.$ext"
-        cp tailscale.h LICENSE "$out/"
+        if [[ "$PACKAGED" = true ]]; then
+          bash "$GITHUB_WORKSPACE/scripts/build-libtailscale.sh" "$PWD" "$out" --test
+        else
+          make shared
+          cp libtailscale.so "$out/libtailscale.$ext"
+          cp tailscale.h LICENSE "$out/"
+        fi
         if [[ "$FIXTURE" = true ]]; then
           go test -trimpath -c -o "$out/tstestcontrol" "$GITHUB_WORKSPACE/nix/control_test.go"
           echo "TSTESTCONTROL=$out/tstestcontrol" >> "$GITHUB_ENV"

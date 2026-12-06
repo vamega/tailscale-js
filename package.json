@@ -28,6 +28,7 @@
     "*.js",
     "*.d.ts",
     "native",
+    "nix/patches",
     "scripts",
     "README.md"
   ],

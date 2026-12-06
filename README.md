@@ -28,6 +28,19 @@ Workers that use the same loaded addon share its choice. A missing file can be s
 
 Select another Node major with `nix develop path:./nix#node22`, `#node24` or `#node26`. The lockfile records the native source and toolchain, including Bun. For a historical Bun, select a compatible nixpkgs snapshot using `--override-input runtimes github:NixOS/nixpkgs/<revision>`. When that runtime uses an older libc, pin `nixpkgs` itself to a compatible toolchain and build the native artifacts there. Mixing a new native binary with an older loader can fail before JavaScript starts. Changing the Go dependency tree may also require updating the native derivation's vendor hash and Go toolchain.
 
+The packaged native library includes a backport of James Yong’s connection cleanup fix for descriptor reuse. The source builder, Nix, Docker’s default build and the Debian portable archive all apply the same pinned patch series. The upstream candidate jobs and Docker builds that select a different revision exercise pristine sources. Selecting a shared library with `LIBTAILSCALE_SO_PATH` loads that file directly. [Upstream change and regression test](https://github.com/tailscale/libtailscale/pull/69)
+
+To build the pinned native library from its Git checkout on Linux or macOS, run:
+
+```sh
+bash scripts/build-libtailscale.sh ../libtailscale build/native --test
+export LIBTAILSCALE_INCLUDE_DIR="$PWD/build/native"
+export LIBTAILSCALE_LICENSE="$PWD/build/native/LICENSE"
+# Use libtailscale.dylib on macOS.
+export LIBTAILSCALE_SO_PATH="$PWD/build/native/libtailscale.so"
+npm run build
+```
+
 ## Runtime and upstream compatibility
 
 The Linux compatibility matrix starts at Node 22.0.0 and Bun 1.4.4. On Linux x64, Bun 1.4.2 and 1.4.3 hung while terminating a worker with an outstanding native accept. Bun 1.4.4 completed that regression test and the full suite.

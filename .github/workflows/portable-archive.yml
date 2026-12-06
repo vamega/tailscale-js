@@ -8,9 +8,11 @@ on:
       - '*.js'
       - 'native/**'
       - 'nix/control_test.go'
+      - 'nix/patches/**'
       - 'nix/flake.lock'
       - 'package.json'
       - 'scripts/build.mjs'
+      - 'scripts/build-libtailscale.sh'
       - 'tools/pack-native.mjs'
       - 'test/native.test.mjs'
       - 'test/fixtures/**'
@@ -37,6 +39,7 @@ jobs:
           revision: ${{ steps.revision.outputs.sha }}
           name: bookworm
           fixture: 'true'
+          packaged: 'true'
       - id: archive
         shell: bash
         run: |

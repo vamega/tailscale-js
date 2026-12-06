@@ -16,7 +16,7 @@
       packages = forSystems (system:
         let
           pkgs = nixpkgs.legacyPackages.${system};
-          native = pkgs.buildGo127Module {
+          upstream = pkgs.buildGo127Module {
             pname = "libtailscale";
             version = "unstable-${libtailscale.shortRev}";
             src = libtailscale;
@@ -39,11 +39,17 @@
               runHook postInstall
             '';
           };
+          native = upstream.overrideAttrs (_: {
+            postPatch = ''
+              bash ${./patches}/apply.sh ${libtailscale.rev} linux
+            '';
+          });
         in {
+          inherit upstream;
           default = native;
-          tstestcontrol = native.overrideAttrs (_: {
+          tstestcontrol = upstream.overrideAttrs (_: {
             pname = "tstestcontrol";
-            goModules = native.goModules;
+            goModules = upstream.goModules;
             buildPhase = ''
               runHook preBuild
               go test -trimpath -c -o tstestcontrol-bin ${./control_test.go}

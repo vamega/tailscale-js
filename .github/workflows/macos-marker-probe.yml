@@ -6,12 +6,13 @@ permissions:
   contents: read
 jobs:
   marker:
+    runs-on: macos-15
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        node: ['22.0.0','26.14.0']
-    runs-on: macos-15
-    timeout-minutes: 25
+        runtime: [node,bun]
+        bridge: [blocking,nonblocking]
     steps:
       - uses: actions/checkout@v7
         with:
@@ -23,28 +24,34 @@ jobs:
           fixture: 'true'
       - uses: actions/setup-node@v6
         with:
-          node-version: ${{ matrix.node }}
+          node-version: '22.0.0'
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: '1.4.4'
       - run: npm ci --ignore-scripts && npm run build
-      - name: Apply receipt acknowledgement and build diagnostic library
+      - name: Build common FIFO fixes and selected socketpair mode
+        env:
+          BRIDGE: ${{ matrix.bridge }}
         run: |
           mkdir -p "$RUNNER_TEMP/stream-probe"
           cd .upstream/baseline
-          git apply "$GITHUB_WORKSPACE/test/receive-ack.patch"
-          python3 "$GITHUB_WORKSPACE/test/mark-traces.py"
+          git apply "$GITHUB_WORKSPACE/test/fifo.patch"
+          if [[ "$BRIDGE" == nonblocking ]]; then git apply "$GITHUB_WORKSPACE/test/nonblock.patch"; fi
           make -B shared
-          cp libtailscale.so "$RUNNER_TEMP/stream-probe/patched.dylib"
-      - name: Observe state when marker delivery exceeds three seconds
+          cp libtailscale.so "$RUNNER_TEMP/stream-probe/selected.dylib"
+      - name: Qualify marker receipt and EOF with the published 3 second deadline
         env:
-          LIBTAILSCALE_SO_PATH: ${{ runner.temp }}/stream-probe/patched.dylib
+          LIBTAILSCALE_SO_PATH: ${{ runner.temp }}/stream-probe/selected.dylib
+          RUNTIME: ${{ matrix.runtime }}
+          BRIDGE: ${{ matrix.bridge }}
         run: |
-          for i in {1..9}; do
-            python3 test/bounded-run.py 90 "marker-$i" node --test --test-name-pattern='closing or accepting' ./test/properties.test.mjs || true
+          if [[ "$RUNTIME" == bun ]]; then cmd=(bun test); else cmd=(node --test); fi
+          for i in {1..16}; do
+            export HEGEL_SEED=$((432100 + i))
+            python3 test/bounded-run.py 100 "marker-$i" "${cmd[@]}" ./test/properties.test.mjs || exit 1
           done
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: macos-markers-${{ matrix.node }}
+          name: macos-markers-${{ matrix.runtime }}-${{ matrix.bridge }}
           path: ${{ runner.temp }}/stream-probe/*.log

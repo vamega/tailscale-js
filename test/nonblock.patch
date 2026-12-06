@@ -1,0 +1,18 @@
+--- a/tailscale.go
++++ b/tailscale.go
+@@ -408,6 +408,15 @@
+ 	if err != nil {
+ 		return err
+ 	}
++	// Register the bridge endpoint with the Go runtime poller. In particular,
++	// a blocking AF_UNIX read on Darwin can miss a peer's write shutdown
++	// while transitioning to sleep. A nonblocking read observes kqueue EOF.
++	if err := syscall.SetNonblock(fds[1], true); err != nil {
++		syscall.Close(fds[0])
++		syscall.Close(fds[1])
++		netConn.Close()
++		return err
++	}
+ 	r := os.NewFile(uintptr(fds[1]), "socketpair-r")
+ 	c := &conn{s: s.s, c: netConn, r: r}
+ 	fdC := C.int(fds[0])

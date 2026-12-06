@@ -140,12 +140,6 @@ struct Call {
         } else if (op == "accept") {
             rc = api.ts_accept(handle, &result);
             ownsResult = rc == 0;
-        } else if (op == "probeSHUT") {
-            const char z = '?';
-            ssize_t sent = send(handle, &z, 1, MSG_DONTWAIT);
-            int sentErr = sent < 0 ? errno : 0;
-            int shut = shutdown(handle, SHUT_WR);
-            fprintf(stderr, "DIAG WR fd=%d sent=%ld errno=%d shut=%d errno=%d\n",handle, (long)sent, sentErr, shut, shut < 0 ? errno : 0);
         } else if (op == "readable" || op == "waitReadable") {
             if (handle < 0) throw std::runtime_error(strerror(EBADF));
             pollfd descriptor{waitFd >= 0 ? waitFd : handle, POLLIN, 0};

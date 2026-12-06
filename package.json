@@ -28,8 +28,7 @@
     "*.js",
     "*.d.ts",
     "native",
-    "nix/patches",
-    "test/darwin",
+    "nix/flake.lock",
     "scripts",
     "README.md"
   ],

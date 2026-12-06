@@ -3,15 +3,16 @@
     "libtailscale": {
       "flake": false,
       "locked": {
-        "lastModified": 1796333818,
-        "narHash": "sha256-xtxf0GVLxPez4HBCwFkl1AZuI21h/VjCfSJgB4GIezc=",
-        "owner": "tailscale",
+        "lastModified": 1796531572,
+        "narHash": "sha256-JalXaPG7nWPZ3S8jtrsDvCbQNecQd36YDUVtmFMGi08=",
+        "owner": "vamega",
         "repo": "libtailscale",
-        "rev": "da5e102031f151a30e3534766ac23a903cc6f79d",
+        "rev": "7aede2772af4353af1ecb24d5bb44ace0dff47b1",
         "type": "github"
       },
       "original": {
-        "owner": "tailscale",
+        "owner": "vamega",
+        "ref": "Tailscale",
         "repo": "libtailscale",
         "type": "github"
       }
@@ -38,7 +39,24 @@
         "nixpkgs": "nixpkgs",
         "runtimes": [
           "nixpkgs"
-        ]
+        ],
+        "upstreamSource": "upstreamSource"
+      }
+    },
+    "upstreamSource": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1796333818,
+        "narHash": "sha256-xtxf0GVLxPez4HBCwFkl1AZuI21h/VjCfSJgB4GIezc=",
+        "owner": "tailscale",
+        "repo": "libtailscale",
+        "rev": "da5e102031f151a30e3534766ac23a903cc6f79d",
+        "type": "github"
+      },
+      "original": {
+        "owner": "tailscale",
+        "repo": "libtailscale",
+        "type": "github"
       }
     }
   },

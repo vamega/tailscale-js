@@ -53,7 +53,8 @@ jobs:
             fi
             [[ "$candidate" =~ ^[0-9a-f]{40}$ ]]
             echo "Upstream libtailscale: $candidate" >> "$GITHUB_STEP_SUMMARY"
-            if [[ "$candidate" != "$baseline" || "$EVENT" = workflow_dispatch ]]; then
+            upstream_base=$(jq -er '.nodes.upstreamSource.locked.rev' nix/flake.lock)
+            if [[ "$candidate" != "$upstream_base" || "$EVENT" = workflow_dispatch ]]; then
               echo "candidate=$candidate" >> "$GITHUB_OUTPUT"
             fi
           fi
@@ -164,6 +165,7 @@ jobs:
           revision: ${{ needs.revisions.outputs.baseline }}
           name: baseline
           fixture: 'true'
+          packaged: 'true'
       - id: baseline_addon
         run: npm ci --ignore-scripts && npm run build
       - uses: ./.github/actions/libtailscale
@@ -179,7 +181,7 @@ jobs:
         run: npm run test:bun
       - name: Exercise queued descriptor handoff in pristine upstream
         if: ${{ !cancelled() && runner.os == 'macOS' && steps.candidate.outcome == 'success' }}
-        run: node test/darwin/run.mjs .upstream/candidate
+        run: node test/darwin/run.mjs .upstream/candidate .upstream/baseline
       - name: Repeat concurrent peer startup and traffic in fresh Node processes
         if: ${{ !cancelled() && steps.drop_in_node.outcome == 'success' }}
         run: |

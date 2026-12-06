@@ -3,13 +3,13 @@ description: Build from the selected revision and expose its library and headers
 inputs:
   revision:
     required: true
-    description: Full commit SHA from tailscale/libtailscale
+    description: Full commit SHA from the selected repository
   name:
     required: true
     description: Build directory name (baseline or candidate)
   packaged:
     default: 'false'
-    description: Apply the pinned release patch series
+    description: Build and test the pinned native fork
   fixture:
     default: 'false'
     description: Also build the loopback control server against this revision
@@ -18,7 +18,7 @@ runs:
   steps:
     - uses: actions/checkout@v7
       with:
-        repository: tailscale/libtailscale
+        repository: ${{ inputs.packaged == 'true' && 'vamega/libtailscale' || 'tailscale/libtailscale' }}
         ref: ${{ inputs.revision }}
         path: .upstream/${{ inputs.name }}
         persist-credentials: false

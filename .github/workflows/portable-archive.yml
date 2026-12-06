@@ -8,7 +8,6 @@ on:
       - '*.js'
       - 'native/**'
       - 'nix/control_test.go'
-      - 'nix/patches/**'
       - 'nix/flake.lock'
       - 'package.json'
       - 'scripts/build.mjs'

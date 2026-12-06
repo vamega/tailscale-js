@@ -1,2 +1,0 @@
-# Unified diff context lines begin with a required space before Go indentation.
-*.patch -whitespace

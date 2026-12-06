@@ -5,21 +5,25 @@
     nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
     runtimes.follows = "nixpkgs";
     libtailscale = {
+      url = "github:vamega/libtailscale/Tailscale";
+      flake = false;
+    };
+    upstreamSource = {
       url = "github:tailscale/libtailscale";
       flake = false;
     };
   };
 
-  outputs = { nixpkgs, runtimes, libtailscale, ... }:
+  outputs = { nixpkgs, runtimes, libtailscale, upstreamSource, ... }:
     let
       forSystems = nixpkgs.lib.genAttrs [ "x86_64-linux" "aarch64-linux" ];
       packages = forSystems (system:
         let
           pkgs = nixpkgs.legacyPackages.${system};
-          upstream = pkgs.buildGo127Module {
+          buildLibrary = source: pkgs.buildGo127Module {
             pname = "libtailscale";
-            version = "unstable-${libtailscale.shortRev}";
-            src = libtailscale;
+            version = "unstable-${source.shortRev}";
+            src = source;
             vendorHash = "sha256-owMMZtsg3kYrOJtpHeWWau3fx3u2+WeZ6CLz1+hQHik=";
             env.CGO_ENABLED = "1";
             buildPhase = ''
@@ -39,17 +43,14 @@
               runHook postInstall
             '';
           };
-          native = upstream.overrideAttrs (_: {
-            postPatch = ''
-              bash ${./patches}/apply.sh ${libtailscale.rev} linux
-            '';
-          });
+          native = buildLibrary libtailscale;
+          upstream = buildLibrary upstreamSource;
         in {
           inherit upstream;
           default = native;
-          tstestcontrol = upstream.overrideAttrs (_: {
+          tstestcontrol = native.overrideAttrs (_: {
             pname = "tstestcontrol";
-            goModules = upstream.goModules;
+            goModules = native.goModules;
             buildPhase = ''
               runHook preBuild
               go test -trimpath -c -o tstestcontrol-bin ${./control_test.go}

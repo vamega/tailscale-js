@@ -5,19 +5,14 @@ COPY nix/flake.lock /tmp/flake-lock.json
 RUN node -p "require('/tmp/flake-lock.json').nodes.libtailscale.locked.rev" > /tmp/libtailscale-rev
 
 FROM docker.io/library/golang:1.27.4-bookworm AS native
-RUN apt-get update && apt-get install -y --no-install-recommends patch && rm -rf /var/lib/apt/lists/*
 ARG LIBTAILSCALE_REV
 COPY --from=revision /tmp/libtailscale-rev /tmp/libtailscale-rev
-COPY nix/patches /release/nix/patches
-COPY scripts/build-libtailscale.sh /release/scripts/build-libtailscale.sh
 WORKDIR /src
-RUN git init && git remote add origin https://github.com/tailscale/libtailscale \
-    && git fetch --depth=1 origin "${LIBTAILSCALE_REV:-$(cat /tmp/libtailscale-rev)}" && git checkout --detach FETCH_HEAD \
-    && if [ "$(git rev-parse HEAD)" = "$(cat /tmp/libtailscale-rev)" ]; then \
-      bash /release/scripts/build-libtailscale.sh /src /tmp/native; \
-    else \
-      mkdir -p /tmp/native && make shared && cp libtailscale.so tailscale.h /tmp/native/; \
-    fi
+RUN pinned=$(cat /tmp/libtailscale-rev) && rev=${LIBTAILSCALE_REV:-$pinned} \
+    && repo=https://github.com/vamega/libtailscale \
+    && if [ "$rev" != "$pinned" ]; then repo=https://github.com/tailscale/libtailscale; fi \
+    && git init && git fetch --depth=1 "$repo" "$rev" && git checkout --detach FETCH_HEAD \
+    && mkdir -p /tmp/native && make shared && cp libtailscale.so tailscale.h /tmp/native/
 
 FROM node AS addon
 WORKDIR /src

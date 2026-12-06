@@ -30,11 +30,13 @@ Select another Node major with `nix develop path:./nix#node22`, `#node24` or `#n
 
 ## Runtime and upstream compatibility
 
-The supported minimums are Node 22.0.0 and Bun 1.4.4. On Linux x64, Bun 1.4.2 and 1.4.3 hung while terminating a worker with an outstanding native accept. Bun 1.4.4 completed that regression test and the full suite.
+The minimum runtimes qualified on Linux are Node 22.0.0 and Bun 1.4.4. On Linux x64, Bun 1.4.2 and 1.4.3 hung while terminating a worker with an outstanding native accept. Bun 1.4.4 completed that regression test and the full suite.
+
+macOS arm64 has an open data-integrity failure with the pinned libtailscale (`da5e102`). When multiple private peers send short requests and half-close, the receiving process can see EOF with bytes missing. A native trace observed EOF on the accepted descriptor before JavaScript adopted it. Treat macOS as experimental until the peer-transfer test passes against the selected library. [Hosted regression](https://github.com/vamega/tailscale-js/actions/runs/47602370439) · [Native trace](https://github.com/vamega/tailscale-js/actions/runs/47602654318)
 
 The GitHub Actions workflow builds a baseline addon on each host and runs it on Node 22.0.0, current 22.x, 24.x and 26.x, the newest Node release, and Bun 1.4.4 and latest. Its runner matrix covers Linux x64, Linux arm64 and macOS arm64. Pushes to main and pull requests exercise the baseline, and a weekly run picks up runtime releases. The Linux Nix job also exercises the standalone pinned shell.
 
-A nightly job resolves upstream libtailscale HEAD to a SHA. If it differs from the baseline, CI first runs the existing addon against that shared library, then recompiles against the candidate headers and reruns both runtime suites. A manual dispatch accepts an exact upstream SHA for testing older or newer revisions. Promote a passing revision by reviewing and committing a lockfile update. In a fork, enable Actions and place the workflow on its default branch to activate the schedules.
+A nightly job resolves upstream libtailscale HEAD to a SHA. If it differs from the baseline, Linux x64 and macOS arm64 runners first run the existing addon against that shared library, then recompile against the candidate headers and rerun both runtime suites. A manual dispatch accepts an exact upstream SHA for testing older or newer revisions. Promote a passing revision by reviewing and committing a lockfile update. In a fork, enable Actions and place the workflow on its default branch to activate the schedules.
 
 The drop-in check also repeats concurrent peer startup and transfer in fresh Node processes. In local testing of the earlier libtailscale `0f16785` (Tailscale 1.104.5, Go 1.27.3), one Node 26.14 run aborted in the Go runtime during multi-peer startup. The full rerun and three additional peer trials passed, as did the Bun 1.4.4 native suite. The cause remains open.
 

@@ -124,7 +124,11 @@ jobs:
   upstream:
     needs: revisions
     if: needs.revisions.outputs.candidate != ''
-    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 50
     steps:
       - uses: actions/checkout@v7

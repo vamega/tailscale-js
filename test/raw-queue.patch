@@ -1,30 +1,48 @@
 diff --git a/tailscale_test.go b/tailscale_test.go
-index 71d17a4..d69a26d 100644
+index 71d17a4..d114ed6 100644
 --- a/tailscale_test.go
 +++ b/tailscale_test.go
-@@ -169,3 +169,16 @@ func TestExtractIP(t *testing.T) {
+@@ -169,3 +169,34 @@ func TestExtractIP(t *testing.T) {
  		t.Errorf("ipv6 port stripping failed %s != %s", got6, want6)
  	}
  }
 +
 +func TestQueuedListeners(t *testing.T) {
-+	tsnetctest.RunTestQueuedListeners(t, func(fd int) bool {
++	tsnetctest.RunTestQueuedListeners(t, func(t *testing.T, fd int) func() bool {
++		t.Helper()
 +		listeners.mu.Lock()
 +		defer listeners.mu.Unlock()
-+		for listenerFD := range listeners.m {
-+			if int(listenerFD) == fd {
-+				return false
++		for cfd, l := range listeners.m {
++			if int(cfd) != fd {
++				continue
++			}
++			var before unix.Stat_t
++			if err := unix.Fstat(l.fd, &before); err != nil {
++				t.Fatal(err)
++			}
++			return func() bool {
++				listeners.mu.Lock()
++				registered := listeners.m[cfd] == l
++				listeners.mu.Unlock()
++				var after unix.Stat_t
++				err := unix.Fstat(l.fd, &after)
++				if err != nil && err != unix.EBADF {
++					t.Fatal(err)
++				}
++				// A different file may already occupy the original fd.
++				return !registered && (err == unix.EBADF || before.Dev != after.Dev || before.Ino != after.Ino)
 +			}
 +		}
-+		return true
++		t.Fatalf("listener %d missing immediately after listen", fd)
++		return nil
 +	})
 +}
 diff --git a/tsnetctest/queued.go b/tsnetctest/queued.go
 new file mode 100644
-index 0000000..f0f30bb
+index 0000000..768a5e1
 --- /dev/null
 +++ b/tsnetctest/queued.go
-@@ -0,0 +1,226 @@
+@@ -0,0 +1,228 @@
 +// Copyright (c) Tailscale Inc & AUTHORS
 +// SPDX-License-Identifier: BSD-3-Clause
 +
@@ -56,9 +74,10 @@ index 0000000..f0f30bb
 +	"tailscale.com/types/logger"
 +)
 +
-+// RunTestQueuedListeners calls the public C API. isClosed checks that the Go
-+// producer exited even if the application still holds its raw listener fd.
-+func RunTestQueuedListeners(t *testing.T, isClosed func(int) bool) {
++// RunTestQueuedListeners calls the public C API. released captures the Go
++// listener endpoint so the test can detect it being closed independently of
++// the caller-owned raw descriptor.
++func RunTestQueuedListeners(t *testing.T, released func(*testing.T, int) func() bool) {
 +	netns.SetEnabled(false)
 +	t.Cleanup(func() { netns.SetEnabled(true) })
 +	control := &testcontrol.Server{DERPMap: integration.RunDERPAndSTUN(t, logger.Discard, "127.0.0.1")}
@@ -107,6 +126,7 @@ index 0000000..f0f30bb
 +			var l C.tailscale_listener
 +			port := ":" + strconv.Itoa(8311+index)
 +			check(t, server, "listen", C.tailscale_listen(server, tcp, cstr(port), &l))
++			listenerReleased := released(t, int(l))
 +			listener := os.NewFile(uintptr(l), "listener")
 +			t.Cleanup(func() { listener.Close() })
 +
@@ -201,9 +221,9 @@ index 0000000..f0f30bb
 +				t.Fatal(err)
 +			}
 +			deadline := time.Now().Add(5 * time.Second)
-+			for !isClosed(int(l)) {
++			for !listenerReleased() {
 +				if time.Now().After(deadline) {
-+					t.Fatalf("listener %d still registered after %s with queued streams", l, mode)
++					t.Fatalf("listener %d still registered or Go endpoint still open after %s with queued streams", l, mode)
 +				}
 +				time.Sleep(10 * time.Millisecond)
 +			}

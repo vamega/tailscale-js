@@ -1,5 +1,5 @@
 diff --git a/tailscale.go b/tailscale.go
-index 0f693bc..488852d 100644
+index 0f693bc..a6a0317 100644
 --- a/tailscale.go
 +++ b/tailscale.go
 @@ -16,6 +16,7 @@ import (
@@ -53,7 +53,7 @@ index 0f693bc..488852d 100644
  	if !s.started {
  		// Server was never started, nothing to close.
  		return 0
-@@ -249,39 +269,57 @@ func TsnetListen(sd C.int, network, addr *C.char, listenerOut *C.int) C.int {
+@@ -249,76 +269,106 @@ func TsnetListen(sd C.int, network, addr *C.char, listenerOut *C.int) C.int {
  	sp := fds[1]
  	fdC := C.int(fds[0])
  
@@ -89,14 +89,14 @@ index 0f693bc..488852d 100644
 +		// Wake both goroutines and outstanding C receives. Keep sp owned
 +		// until every goroutine that may issue a syscall on it has exited.
 +		syscall.Shutdown(sp, syscall.SHUT_RDWR)
-+		ln.Close()
+ 		ln.Close()
 +	})
 +	servers.mu.Lock()
 +	if servers.m[sd] != s {
 +		servers.mu.Unlock()
 +		syscall.Close(sp)
 +		syscall.Close(int(fdC))
- 		ln.Close()
++		ln.Close()
 +		return C.EBADF
 +	}
 +	listeners.mu.Lock()
@@ -134,7 +134,37 @@ index 0f693bc..488852d 100644
  		for {
  			netConn, err := ln.Accept()
  			if err != nil {
-@@ -307,18 +345,25 @@ func TsnetListen(sd C.int, network, addr *C.char, listenerOut *C.int) C.int {
+ 				return
+ 			}
+-			var connFd C.int
+-			if err := newConn(s, netConn, &connFd); err != nil {
+-				if s.s.Logf != nil {
+-					s.s.Logf("libtailscale.accept: newConn: %v", err)
+-				}
++			remote := netConn.RemoteAddr()
++			if remote == nil {
++				// A flow racing server shutdown may already be disconnected.
+ 				netConn.Close()
+ 				continue
+ 			}
+-			ip := extractIP(netConn.RemoteAddr().String())
++			ip := extractIP(remote.String())
+ 			if len(ip) >= listenAddrLen {
+ 				if s.s.Logf != nil {
+ 					s.s.Logf("libtailscale.accept: remote address %q does not fit in a %d-byte record", ip, listenAddrLen)
+ 				}
+ 				netConn.Close()
+-				syscall.Close(int(connFd))
++				continue
++			}
++			var connFd C.int
++			if err := newConn(s, netConn, &connFd); err != nil {
++				if s.s.Logf != nil {
++					s.s.Logf("libtailscale.accept: newConn: %v", err)
++				}
++				netConn.Close()
+ 				continue
+ 			}
  			var addrRec [listenAddrLen]byte
  			copy(addrRec[:], ip)
  
@@ -167,7 +197,7 @@ index 0f693bc..488852d 100644
  		}
  	}()
  
-@@ -326,75 +371,103 @@ func TsnetListen(sd C.int, network, addr *C.char, listenerOut *C.int) C.int {
+@@ -326,75 +376,103 @@ func TsnetListen(sd C.int, network, addr *C.char, listenerOut *C.int) C.int {
  	return 0
  }
  
@@ -190,11 +220,11 @@ index 0f693bc..488852d 100644
 +	defer l.mu.Unlock()
 +	if l.closed {
 +		return net.ErrClosed
- 	}
++	}
 +	held, err := unix.FcntlInt(uintptr(fd), unix.F_DUPFD_CLOEXEC, 0)
 +	if err != nil {
 +		return err
-+	}
+ 	}
 +	l.held = append(l.held, held)
 +	return nil
 +}
@@ -318,7 +348,7 @@ index 0f693bc..488852d 100644
  	ln.m[fd] = string(data[:addrLen])
  	ln.mu.Unlock()
  
-@@ -403,6 +476,67 @@ func TsnetAccept(listenerFd C.int, connOut *C.int) C.int {
+@@ -403,6 +481,67 @@ func TsnetAccept(listenerFd C.int, connOut *C.int) C.int {
  	return 0
  }
  

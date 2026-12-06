@@ -26,13 +26,12 @@ jobs:
           node-version: ${{ matrix.node }}
       - run: npm ci --ignore-scripts && npm run build
       - run: python3 test/queued-pair.py
-      - name: Verify unmodified native bridge
-        shell: bash
-        run: |
+      - run: |
           mkdir -p "$RUNNER_TEMP/stream-probe"
-          for i in {1..12}; do
-            node --test --test-name-pattern='real peers exchange' test/native.test.mjs >"$RUNNER_TEMP/stream-probe/baseline-$i.log" 2>&1 || { tail -50 "$RUNNER_TEMP/stream-probe/baseline-$i.log"; break; }
-          done
+          clang -dynamiclib -o "$RUNNER_TEMP/io.dylib" test/mac-io-trace.c
+          cp "$(which node)" "$RUNNER_TEMP/trace-node"
+          codesign --force --sign - "$RUNNER_TEMP/trace-node"
+          nm -u "$LIBTAILSCALE_PATH" | grep -E 'read|write|recv|send|socketpair' || true
       - name: Trace the byte count and error from both directions of the Go socketpair bridge
         shell: bash
         run: |
@@ -44,11 +43,10 @@ jobs:
         shell: bash
         run: |
           export LIBTAILSCALE_SO_PATH="$RUNNER_TEMP/stream-probe/trace.dylib"
-          for i in {1..30}; do
-            node --test --test-name-pattern='real peers exchange' test/native.test.mjs >"$RUNNER_TEMP/stream-probe/trace-$i.log" 2>&1 || { cat "$RUNNER_TEMP/stream-probe/trace-$i.log"; break; }
-          done
-          for i in {1..3}; do
-            node --test test/properties.test.mjs >"$RUNNER_TEMP/stream-probe/property-$i.log" 2>&1 || { tail -120 "$RUNNER_TEMP/stream-probe/property-$i.log"; break; }
+          export DYLD_INSERT_LIBRARIES="$RUNNER_TEMP/io.dylib"
+          for i in {1..12}; do
+            export TS_SYSCALL_LOG="$RUNNER_TEMP/stream-probe/syscalls-$i.log"
+            "$RUNNER_TEMP/trace-node" --test --test-name-pattern='real peers exchange' test/native.test.mjs >"$RUNNER_TEMP/stream-probe/trace-$i.log" 2>&1 || { tail -50 "$RUNNER_TEMP/stream-probe/trace-$i.log"; break; }
           done
       - uses: actions/upload-artifact@v4
         if: always()

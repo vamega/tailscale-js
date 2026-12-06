@@ -33,11 +33,17 @@ jobs:
           for i in {1..2}; do
             node --test --test-name-pattern='real peers exchange' test/native.test.mjs > "$RUNNER_TEMP/stream-probe/baseline-$i.log" 2>&1 || { tail -40 "$RUNNER_TEMP/stream-probe/baseline-$i.log"; break; }
           done
-      - name: Build upstream with receipt acknowledgement
+      - name: Compare the original C API backlog and shutdown on real peers
+        working-directory: .upstream/baseline
+        run: |
+          git apply "$GITHUB_WORKSPACE/test/raw-queue.patch"
+          go test -count=1 -run '^TestQueuedListeners$' -timeout=60s . > "$RUNNER_TEMP/stream-probe/original-go.log" 2>&1 || tail -50 "$RUNNER_TEMP/stream-probe/original-go.log"
+      - name: Build upstream with a retained reference per queued descriptor
         run: |
           cd .upstream/baseline
-          git apply "$GITHUB_WORKSPACE/test/receive-ack.patch"
+          git apply "$GITHUB_WORKSPACE/test/receive-fifo.patch"
           gofmt -w tailscale.go
+          go test -v -count=1 -run '^TestQueuedListeners$' -timeout=90s . | tee "$RUNNER_TEMP/stream-probe/patched-go.log"
           make -B shared
           cp libtailscale.so "$RUNNER_TEMP/stream-probe/retained.dylib"
       - name: Verify raw C API with bytes prequeued and unrelated Unix socket churn

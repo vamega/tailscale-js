@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict'
-import { closeSync, fstatSync, openSync } from 'node:fs'
+import { closeSync, openSync, readSync } from 'node:fs'
 import { loadBinding } from '../../binding.js'
 
 const binding = loadBinding()
 const node = binding.call('new')
-const input = openSync('/dev/null', 'r')
+// The parent queues a byte on stdin before the wait. Pipes and sockets have
+// portable poll semantics on both Darwin and Linux.
+const input = 0
 const fill = []
 try {
   // set_logfd duplicates the input before entering Go. Repeating a rejection
@@ -21,11 +23,12 @@ try {
   await assert.rejects(binding.callAsync('waitReadable', input), /too many open files/i)
   closeSync(fill.pop())
   // Just one spare descriptor is enough for a successful retry. The native
-  // wait duplicates it, polls the character device and releases its duplicate.
+  // wait duplicates it, polls the input and releases its duplicate.
   for (let i = 0; i < 8; i++) assert.equal(await binding.callAsync('waitReadable', input), true)
-  assert.ok(fstatSync(input).isCharacterDevice())
+  const data = Buffer.alloc(1)
+  assert.equal(readSync(input, data), 1)
+  assert.equal(data.toString(), 'x')
 } finally {
   for (const fd of fill) closeSync(fd)
-  closeSync(input)
   binding.call('close', node)
 }

@@ -31,7 +31,11 @@ git -C "$1" archive "$revision" | tar -xf - -C "$work"
   export GOFLAGS="${GOFLAGS:+$GOFLAGS }-buildvcs=false"
   make shared
   if [[ ${3:-} = --test ]]; then
-    go test -count=1 -timeout=2m -run='^TestConnCleanupAfterFDReuse$' .
+    if [[ "$platform" = darwin ]]; then
+      node "$root/test/darwin/run.mjs" "$work" --packaged
+    else
+      go test -count=1 -timeout=2m -run='^TestConnCleanupAfterFDReuse$' .
+    fi
   fi
 )
 # Upstream also names its Darwin shared library libtailscale.so.

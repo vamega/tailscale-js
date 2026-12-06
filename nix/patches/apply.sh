@@ -14,3 +14,6 @@ if [[ "$1" != "$base" ]]; then
   exit 1
 fi
 patch -f -F 0 -p1 < "$patches/common/connection-cleanup.patch"
+if [[ "$2" == darwin ]]; then
+  patch -f -F 0 -p1 < "$patches/darwin/queued-listeners.patch"
+fi

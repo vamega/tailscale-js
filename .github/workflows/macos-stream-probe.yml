@@ -25,28 +25,28 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
       - run: npm ci --ignore-scripts && npm run build
-      - run: python3 test/queued-pair.py
-      - run: |
+      - run: python3 test/queued-ownership.py
+      - name: Run real tailnet control with original upstream
+        run: |
           mkdir -p "$RUNNER_TEMP/stream-probe"
-          clang -dynamiclib -o "$RUNNER_TEMP/io.dylib" test/mac-io-trace.c
-          cp "$(which node)" "$RUNNER_TEMP/trace-node"
-          codesign --force --sign - "$RUNNER_TEMP/trace-node"
-          nm -u "$LIBTAILSCALE_PATH" | grep -E 'read|write|recv|send|socketpair' || true
-      - name: Trace the byte count and error from both directions of the Go socketpair bridge
-        shell: bash
+          for i in {1..8}; do
+            node --test --test-name-pattern='real peers exchange' test/native.test.mjs > "$RUNNER_TEMP/stream-probe/baseline-$i.log" 2>&1 || { tail -40 "$RUNNER_TEMP/stream-probe/baseline-$i.log"; break; }
+          done
+      - name: Build upstream with receipt acknowledgement
         run: |
-          python3 test/trace-go.py .upstream/baseline/tailscale.go
           cd .upstream/baseline
-          make -B shared > "$RUNNER_TEMP/stream-probe/build.log" 2>&1
-          cp libtailscale.so "$RUNNER_TEMP/stream-probe/trace.dylib"
-      - name: Record failing connections
-        shell: bash
+          git apply "$GITHUB_WORKSPACE/test/receive-ack.patch"
+          gofmt -w tailscale.go
+          make -B shared
+          cp libtailscale.so "$RUNNER_TEMP/stream-probe/retained.dylib"
+      - name: Compare real peer integrity and listener ownership after the change
         run: |
-          export LIBTAILSCALE_SO_PATH="$RUNNER_TEMP/stream-probe/trace.dylib"
-          export DYLD_INSERT_LIBRARIES="$RUNNER_TEMP/io.dylib"
-          for i in {1..12}; do
-            export TS_SYSCALL_LOG="$RUNNER_TEMP/stream-probe/syscalls-$i.log"
-            "$RUNNER_TEMP/trace-node" --test --test-name-pattern='real peers exchange' test/native.test.mjs >"$RUNNER_TEMP/stream-probe/trace-$i.log" 2>&1 || { tail -50 "$RUNNER_TEMP/stream-probe/trace-$i.log"; break; }
+          export LIBTAILSCALE_SO_PATH="$RUNNER_TEMP/stream-probe/retained.dylib"
+          for i in {1..24}; do
+            node --test --test-name-pattern='real peers exchange' test/native.test.mjs > "$RUNNER_TEMP/stream-probe/retained-$i.log" 2>&1 || { tail -60 "$RUNNER_TEMP/stream-probe/retained-$i.log"; exit 1; }
+          done
+          for i in {1..5}; do
+            node --test test/properties.test.mjs > "$RUNNER_TEMP/stream-probe/property-$i.log" 2>&1 || { tail -60 "$RUNNER_TEMP/stream-probe/property-$i.log"; exit 1; }
           done
       - uses: actions/upload-artifact@v4
         if: always()

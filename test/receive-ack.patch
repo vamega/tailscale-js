@@ -1,0 +1,56 @@
+--- a/tailscale.go
++++ b/tailscale.go
+@@ -58,6 +58,8 @@
+ }
+ 
+ type listener struct {
++ received chan struct{}
++ closed chan struct{}
+ 	s  *server
+ 	ln net.Listener
+ 	fd int // go side fd of socketpair sent to C
+@@ -253,11 +255,13 @@
+ 	if listeners.m == nil {
+ 		listeners.m = map[C.int]*listener{}
+ 	}
+-	listener := &listener{s: s, ln: ln, fd: sp, m: map[C.int]string{}}
++	listener := &listener{received: make(chan struct{}), closed: make(chan struct{}), s: s, ln: ln, fd: sp, m: map[C.int]string{}}
+ 	listeners.m[fdC] = listener
+ 	listeners.mu.Unlock()
+ 
++	var closing sync.Once
+ 	cleanup := func() {
++		closing.Do(func(){close(listener.closed)})
+ 		// If fdC is closed on the C side, then we end up calling
+ 		// into cleanup twice. Be careful to avoid syscall.Close
+ 		// twice as the FD may have been reallocated.
+@@ -318,7 +322,16 @@
+ 				netConn.Close()
+ 			}
+ 
+-			syscall.Close(int(connFd)) // now owned by recvmsg
++			if err == nil {
++                // Darwin can flush a Unix socket when its only reference is an
++                // SCM_RIGHTS message awaiting recvmsg. Keep the sender-side
++                // descriptor open until the recipient has installed its own.
++                select {
++                case <-listener.received:
++                case <-listener.closed:
++                }
++            }
++            syscall.Close(int(connFd))
+ 		}
+ 	}()
+ 
+@@ -372,6 +385,11 @@
+ 		}
+ 	}
+ 
++	select {
++ case ln.received <- struct{}{}:
++ case <-ln.closed:
++ }
++
+ 	scms, err := syscall.ParseSocketControlMessage(cbuf[:oobn])
+ 	if err != nil {
+ 		return ln.s.recErr(err)

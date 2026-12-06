@@ -37,7 +37,7 @@ jobs:
         run: |
           python3 test/trace-go.py .upstream/baseline/tailscale.go
           cd .upstream/baseline
-          make shared > "$RUNNER_TEMP/stream-probe/build.log" 2>&1
+          make -B shared > "$RUNNER_TEMP/stream-probe/build.log" 2>&1
           cp libtailscale.so "$RUNNER_TEMP/stream-probe/trace.dylib"
       - name: Record failing connections
         shell: bash

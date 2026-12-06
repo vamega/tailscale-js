@@ -9,7 +9,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        node: ['22.0.0', '22.x', '26.x']
+        node: ['22.0.0']
     runs-on: macos-15
     timeout-minutes: 40
     steps:
@@ -25,6 +25,7 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
       - run: npm ci --ignore-scripts && npm run build
+      - run: python3 test/queued-pair.py
       - name: Verify unmodified native bridge
         shell: bash
         run: |

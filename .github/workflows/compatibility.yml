@@ -8,6 +8,10 @@ on:
     - cron: '47 3 * * 1'  # Full runtime and platform matrix
   workflow_dispatch:
     inputs:
+      darwin_baseline:
+        description: Only run the packaged macOS baseline (leave the SHA empty)
+        type: boolean
+        default: false
       libtailscale_sha:
         description: Upstream commit to compare with the baseline (empty selects HEAD)
         type: string
@@ -26,6 +30,7 @@ jobs:
       - id: resolve
         env:
           REQUESTED: ${{ inputs.libtailscale_sha }}
+          DARWIN_BASELINE: ${{ inputs.darwin_baseline }}
           EVENT: ${{ github.event_name }}
           SCHEDULE: ${{ github.event.schedule }}
         run: |
@@ -34,6 +39,13 @@ jobs:
           [[ "$baseline" =~ ^[0-9a-f]{40}$ ]]
           echo "baseline=$baseline" >> "$GITHUB_OUTPUT"
           echo "Baseline libtailscale: $baseline" >> "$GITHUB_STEP_SUMMARY"
+          if [[ "$DARWIN_BASELINE" = true ]]; then
+            if [[ -n "$REQUESTED" ]]; then
+              echo "Choose either darwin_baseline or libtailscale_sha." >&2
+              exit 1
+            fi
+            exit 0
+          fi
           if [[ "$SCHEDULE" = '23 4 * * *' || "$EVENT" = workflow_dispatch ]]; then
             candidate=$REQUESTED
             if [[ -z "$candidate" ]]; then
@@ -52,23 +64,23 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-15]
+        os: ${{ fromJSON(inputs.darwin_baseline && '["macos-15"]' || '["ubuntu-24.04","ubuntu-24.04-arm","macos-15"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 50
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+      # Build one addon per OS/architecture. Every runtime below loads the same binary.
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22.0.0'
       - uses: ./.github/actions/libtailscale
         with:
           revision: ${{ needs.revisions.outputs.baseline }}
           name: baseline
           fixture: 'true'
           packaged: 'true'
-      # Build one addon per OS/architecture. Every runtime below loads the same binary.
-      - uses: actions/setup-node@v6
-        with:
-          node-version: '22.0.0'
       - run: npm ci --ignore-scripts && npm run build && npm test
       - name: Verify the Linux child watcher on the oldest supported Node
         if: startsWith(matrix.os, 'ubuntu')
@@ -117,7 +129,7 @@ jobs:
         run: node --version && npm test
 
   nix:
-    if: github.event.schedule != '23 4 * * *' && !inputs.libtailscale_sha
+    if: github.event.schedule != '23 4 * * *' && !inputs.libtailscale_sha && !inputs.darwin_baseline
     runs-on: ubuntu-24.04
     timeout-minutes: 50
     steps:
@@ -165,6 +177,9 @@ jobs:
       - name: Use the baseline addon with the candidate library on Bun
         if: ${{ !cancelled() && steps.candidate.outcome == 'success' }}
         run: npm run test:bun
+      - name: Exercise queued descriptor handoff in pristine upstream
+        if: ${{ !cancelled() && runner.os == 'macOS' && steps.candidate.outcome == 'success' }}
+        run: node test/darwin/run.mjs .upstream/candidate
       - name: Repeat concurrent peer startup and traffic in fresh Node processes
         if: ${{ !cancelled() && steps.drop_in_node.outcome == 'success' }}
         run: |

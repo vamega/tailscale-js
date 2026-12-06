@@ -39,13 +39,15 @@ jobs:
       - name: Compare the original C API backlog and shutdown on real peers
         working-directory: .upstream/baseline
         run: |
-          git apply "$GITHUB_WORKSPACE/test/raw-queue.patch"
+          cp "$GITHUB_WORKSPACE/test/mac-queue/queued_test.go" .
+          cp "$GITHUB_WORKSPACE/test/mac-queue/tsnetctest/queued.go" tsnetctest/
           go test -count=1 -run '^TestQueuedListeners$' -timeout=60s . > "$RUNNER_TEMP/stream-probe/original-go.log" 2>&1 || tail -50 "$RUNNER_TEMP/stream-probe/original-go.log"
       - name: Build upstream with a retained reference per queued descriptor
         run: |
           cd .upstream/baseline
+          git apply "$GITHUB_WORKSPACE/test/fd-cleanup-pr69.patch"
           git apply "$GITHUB_WORKSPACE/test/receive-fifo.patch"
-          cp "$GITHUB_WORKSPACE/test/receive_test.go" .
+          cp "$GITHUB_WORKSPACE/test/mac-queue/receive_test.go" .
           cp tailscale.go "$RUNNER_TEMP/stream-probe/held.go"
           # Same receive, shutdown and backlog logic, with only the two
           # Darwin ownership branches bypassed for this negative control.
@@ -59,7 +61,7 @@ jobs:
           make -B shared
           LIBTAILSCALE_SO_PATH="$PWD/libtailscale.so" python3 "$GITHUB_WORKSPACE/test/bounded-run.py" 25 no-hold-raw node --test "$GITHUB_WORKSPACE/test/raw.test.mjs" || true
           cp "$RUNNER_TEMP/stream-probe/held.go" tailscale.go
-          go test -v -count=2 -run '^(TestQueuedListeners|TestReceiveConnShortRecord)$' -timeout=100s . | tee "$RUNNER_TEMP/stream-probe/patched-go.log"
+          go test -v -count=2 -run '^(TestQueuedListeners|TestReceiveConnShortRecord|TestConnCleanupAfterFDReuse)$' -timeout=100s . | tee "$RUNNER_TEMP/stream-probe/patched-go.log"
           make -B shared
           cp libtailscale.so "$RUNNER_TEMP/stream-probe/retained.dylib"
       - name: Verify raw C API with bytes prequeued and unrelated Unix socket churn

@@ -1,5 +1,5 @@
 diff --git a/tailscale.go b/tailscale.go
-index 0f693bc..a6a0317 100644
+index ceb86ab..ed6272d 100644
 --- a/tailscale.go
 +++ b/tailscale.go
 @@ -16,6 +16,7 @@ import (
@@ -136,8 +136,8 @@ index 0f693bc..a6a0317 100644
  			if err != nil {
  				return
  			}
--			var connFd C.int
--			if err := newConn(s, netConn, &connFd); err != nil {
+-			connFd, err := newConn(s, netConn)
+-			if err != nil {
 -				if s.s.Logf != nil {
 -					s.s.Logf("libtailscale.accept: newConn: %v", err)
 -				}
@@ -157,8 +157,8 @@ index 0f693bc..a6a0317 100644
 -				syscall.Close(int(connFd))
 +				continue
 +			}
-+			var connFd C.int
-+			if err := newConn(s, netConn, &connFd); err != nil {
++			connFd, err := newConn(s, netConn)
++			if err != nil {
 +				if s.s.Logf != nil {
 +					s.s.Logf("libtailscale.accept: newConn: %v", err)
 +				}
@@ -220,11 +220,11 @@ index 0f693bc..a6a0317 100644
 +	defer l.mu.Unlock()
 +	if l.closed {
 +		return net.ErrClosed
-+	}
+ 	}
 +	held, err := unix.FcntlInt(uintptr(fd), unix.F_DUPFD_CLOEXEC, 0)
 +	if err != nil {
 +		return err
- 	}
++	}
 +	l.held = append(l.held, held)
 +	return nil
 +}
@@ -413,6 +413,6 @@ index 0f693bc..a6a0317 100644
 +	return received, nil
 +}
 +
- func newConn(s *server, netConn net.Conn, connOut *C.int) error {
+ // newConn pumps netConn through a socketpair and returns the C side.
+ func newConn(s *server, netConn net.Conn) (C.int, error) {
  	fds, err := socketpair()
- 	if err != nil {

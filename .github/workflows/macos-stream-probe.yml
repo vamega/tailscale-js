@@ -1,0 +1,56 @@
+name: macOS stream diagnostic
+on:
+  push:
+    branches: [macos-stream-probe]
+permissions:
+  contents: read
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ['22.0.0', '22.x', '26.x']
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/libtailscale
+        with:
+          revision: da5e102031f151a30e3534766ac23a903cc6f79d
+          name: baseline
+          fixture: 'true'
+      - uses: actions/setup-node@v6
+        with:
+          node-version: ${{ matrix.node }}
+      - run: npm ci --ignore-scripts && npm run build
+      - name: Verify unmodified native bridge
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/stream-probe"
+          for i in {1..12}; do
+            node --test --test-name-pattern='real peers exchange' test/native.test.mjs >"$RUNNER_TEMP/stream-probe/baseline-$i.log" 2>&1 || { tail -50 "$RUNNER_TEMP/stream-probe/baseline-$i.log"; break; }
+          done
+      - name: Trace the byte count and error from both directions of the Go socketpair bridge
+        shell: bash
+        run: |
+          python3 test/trace-go.py .upstream/baseline/tailscale.go
+          cd .upstream/baseline
+          make shared > "$RUNNER_TEMP/stream-probe/build.log" 2>&1
+          cp libtailscale.so "$RUNNER_TEMP/stream-probe/trace.dylib"
+      - name: Record failing connections
+        shell: bash
+        run: |
+          export LIBTAILSCALE_SO_PATH="$RUNNER_TEMP/stream-probe/trace.dylib"
+          for i in {1..30}; do
+            node --test --test-name-pattern='real peers exchange' test/native.test.mjs >"$RUNNER_TEMP/stream-probe/trace-$i.log" 2>&1 || { cat "$RUNNER_TEMP/stream-probe/trace-$i.log"; break; }
+          done
+          for i in {1..3}; do
+            node --test test/properties.test.mjs >"$RUNNER_TEMP/stream-probe/property-$i.log" 2>&1 || { tail -120 "$RUNNER_TEMP/stream-probe/property-$i.log"; break; }
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: stream-probe-${{ matrix.node }}
+          path: ${{ runner.temp }}/stream-probe/*.log

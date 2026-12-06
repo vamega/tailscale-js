@@ -49,7 +49,13 @@ jobs:
           cp tailscale.go "$RUNNER_TEMP/stream-probe/held.go"
           # Same receive, shutdown and backlog logic, with only the two
           # Darwin ownership branches bypassed for this negative control.
-          python3 -c 'from pathlib import Path; p=Path("tailscale.go"); s=p.read_text(); assert s.count('"darwin"') == 2; p.write_text(s.replace('"darwin"', '"control-without-retention"'))'
+          python3 - <<'PYCODE'
+          from pathlib import Path
+          path = Path("tailscale.go")
+          text = path.read_text()
+          assert text.count('"darwin"') == 2
+          path.write_text(text.replace('"darwin"', '"control-without-retention"'))
+          PYCODE
           make -B shared
           LIBTAILSCALE_SO_PATH="$PWD/libtailscale.so" python3 "$GITHUB_WORKSPACE/test/bounded-run.py" 25 no-hold-raw node --test "$GITHUB_WORKSPACE/test/raw.test.mjs" || true
           cp "$RUNNER_TEMP/stream-probe/held.go" tailscale.go

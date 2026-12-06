@@ -21,10 +21,10 @@ index 71d17a4..d69a26d 100644
 +}
 diff --git a/tsnetctest/queued.go b/tsnetctest/queued.go
 new file mode 100644
-index 0000000..18d5425
+index 0000000..f0f30bb
 --- /dev/null
 +++ b/tsnetctest/queued.go
-@@ -0,0 +1,189 @@
+@@ -0,0 +1,226 @@
 +// Copyright (c) Tailscale Inc & AUTHORS
 +// SPDX-License-Identifier: BSD-3-Clause
 +
@@ -44,6 +44,7 @@ index 0000000..18d5425
 +	"os"
 +	"strconv"
 +	"strings"
++	"sync"
 +	"testing"
 +	"time"
 +	"unsafe"
@@ -101,7 +102,7 @@ index 0000000..18d5425
 +	ip, _, _ := strings.Cut(C.GoString(&ips[0]), ",")
 +	tcp := cstr("tcp")
 +
-+	for index, mode := range []string{"accept", "close-listener", "close-server"} {
++	for index, mode := range []string{"accept", "concurrent-accept", "close-listener", "close-server"} {
 +		t.Run(mode, func(t *testing.T) {
 +			var l C.tailscale_listener
 +			port := ":" + strconv.Itoa(8311+index)
@@ -126,17 +127,53 @@ index 0000000..18d5425
 +			}
 +			queuedReadable(t, int(l))
 +
-+			if mode == "accept" {
++			if mode == "accept" || mode == "concurrent-accept" {
 +				// tsnet gives each incoming flow one second to reach its Go
 +				// listener. Pausing the C application must leave the producer
 +				// free to enqueue the other incoming connections.
 +				time.Sleep(1500 * time.Millisecond)
++				type accepted struct {
++					fd C.tailscale_conn
++					rc C.int
++				}
++				results := make(chan accepted, count)
++				accept := func() {
++					var result accepted
++					result.rc = C.tailscale_accept(l, &result.fd)
++					results <- result
++				}
++				if mode == "concurrent-accept" {
++					var workers sync.WaitGroup
++					for range clients {
++						workers.Go(accept)
++					}
++					t.Cleanup(func() {
++						// Wake any blocked recvmsg if a check failed early and
++						// reclaim fds returned after the test stopped reading.
++						unix.Shutdown(int(l), unix.SHUT_RDWR)
++						workers.Wait()
++						close(results)
++						for result := range results {
++							if result.rc == 0 {
++								unix.Close(int(result.fd))
++							}
++						}
++					})
++				}
 +				seen := make(map[byte]bool)
 +				for range clients {
-+					queuedReadable(t, int(l))
-+					var fd C.tailscale_conn
-+					check(t, server, "accept", C.tailscale_accept(l, &fd))
-+					f := queuedFile(t, int(fd))
++					if mode == "accept" {
++						queuedReadable(t, int(l))
++						accept()
++					}
++					var result accepted
++					select {
++					case result = <-results:
++					case <-time.After(5 * time.Second):
++						t.Fatal("timed out waiting for queued accept")
++					}
++					check(t, server, "accept", result.rc)
++					f := queuedFile(t, int(result.fd))
 +					b, err := io.ReadAll(io.LimitReader(f, 2))
 +					if err != nil || len(b) != 1 || int(b[0]) >= count || seen[b[0]] {
 +						t.Fatalf("unexpected queued request %x, err=%v; seen=%v", b, err, seen)

@@ -4,6 +4,9 @@ on:
     branches: [macos-stream-probe]
 permissions:
   contents: read
+defaults:
+  run:
+    shell: bash
 jobs:
   probe:
     strategy:
@@ -42,8 +45,15 @@ jobs:
         run: |
           cd .upstream/baseline
           git apply "$GITHUB_WORKSPACE/test/receive-fifo.patch"
-          gofmt -w tailscale.go
-          go test -v -count=1 -run '^TestQueuedListeners$' -timeout=90s . | tee "$RUNNER_TEMP/stream-probe/patched-go.log"
+          cp "$GITHUB_WORKSPACE/test/receive_test.go" .
+          cp tailscale.go "$RUNNER_TEMP/stream-probe/held.go"
+          # Same receive, shutdown and backlog logic, with only the two
+          # Darwin ownership branches bypassed for this negative control.
+          python3 -c 'from pathlib import Path; p=Path("tailscale.go"); s=p.read_text(); assert s.count('"darwin"') == 2; p.write_text(s.replace('"darwin"', '"control-without-retention"'))'
+          make -B shared
+          LIBTAILSCALE_SO_PATH="$PWD/libtailscale.so" python3 "$GITHUB_WORKSPACE/test/bounded-run.py" 25 no-hold-raw node --test "$GITHUB_WORKSPACE/test/raw.test.mjs" || true
+          cp "$RUNNER_TEMP/stream-probe/held.go" tailscale.go
+          go test -v -count=2 -run '^(TestQueuedListeners|TestReceiveConnShortRecord)$' -timeout=100s . | tee "$RUNNER_TEMP/stream-probe/patched-go.log"
           make -B shared
           cp libtailscale.so "$RUNNER_TEMP/stream-probe/retained.dylib"
       - name: Verify raw C API with bytes prequeued and unrelated Unix socket churn

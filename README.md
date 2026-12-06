@@ -44,6 +44,10 @@ Run `node tools/pack-native.mjs ./dist` in this checkout after building the addo
 
 The filename and npm manifest identify the build host's OS, architecture and Linux libc family. Native libraries also require a compatible ABI and dynamic loader. Nix-built archives can refer to their Nix store closure. For broadly distributed binaries, build on the oldest supported target image and test the exact archive there and on newer targets. The packaged edition is marked private to prevent accidental publication over the source package. To exercise fresh npm and Bun installations locally, run `bash test/package/install.sh`.
 
+## Docker base image
+
+For a Bun container base with both native libraries, run `docker build -t tailscale-js-native .`. The default revision comes from `nix/flake.lock`. Pass `--build-arg LIBTAILSCALE_REV=<upstream-commit>` to build against a different libtailscale revision.
+
 ## Use a machine
 
 ```js

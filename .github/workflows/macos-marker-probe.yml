@@ -1,0 +1,43 @@
+name: macOS marker diagnostic
+on:
+  push:
+    branches: [macos-marker-probe]
+permissions:
+  contents: read
+jobs:
+  marker:
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/libtailscale
+        with:
+          revision: da5e102031f151a30e3534766ac23a903cc6f79d
+          name: baseline
+          fixture: 'true'
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22.0.0'
+      - run: npm ci --ignore-scripts && npm run build
+      - name: Apply receipt acknowledgement and build diagnostic library
+        run: |
+          mkdir -p "$RUNNER_TEMP/stream-probe"
+          cd .upstream/baseline
+          git apply "$GITHUB_WORKSPACE/test/receive-ack.patch"
+          python3 "$GITHUB_WORKSPACE/test/mark-traces.py"
+          make -B shared
+          cp libtailscale.so "$RUNNER_TEMP/stream-probe/patched.dylib"
+      - name: Observe state when marker delivery exceeds three seconds
+        env:
+          LIBTAILSCALE_SO_PATH: ${{ runner.temp }}/stream-probe/patched.dylib
+        run: |
+          for i in {1..8}; do
+            python3 test/bounded-run.py 90 "marker-$i" node --test --test-name-pattern='closing or accepting' test/properties.test.mjs || true
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: macos-markers
+          path: ${{ runner.temp }}/stream-probe/*.log

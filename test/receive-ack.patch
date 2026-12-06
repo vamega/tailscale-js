@@ -1,0 +1,107 @@
+--- a/tailscale.go
++++ b/tailscale.go
+@@ -16,6 +16,7 @@
+ 	"net"
+ 	"os"
+ 	"regexp"
++	"runtime"
+ 	"strconv"
+ 	"strings"
+ 	"sync"
+@@ -58,6 +59,13 @@
+ }
+ 
+ type listener struct {
++	// On Darwin, unp_gc can flush a Unix socket when the sender's final
++	// reference is in an outstanding SCM_RIGHTS message. Retain that
++	// descriptor until recvmsg has installed the receiver's reference.
++	received        chan struct{}
++	stopDelivery    context.CancelFunc
++	deliveryStopped <-chan struct{}
++
+ 	s  *server
+ 	ln net.Listener
+ 	fd int // go side fd of socketpair sent to C
+@@ -254,10 +262,19 @@
+ 		listeners.m = map[C.int]*listener{}
+ 	}
+ 	listener := &listener{s: s, ln: ln, fd: sp, m: map[C.int]string{}}
++	if runtime.GOOS == "darwin" {
++		ctx, cancel := context.WithCancel(context.Background())
++		listener.received = make(chan struct{})
++		listener.stopDelivery = cancel
++		listener.deliveryStopped = ctx.Done()
++	}
+ 	listeners.m[fdC] = listener
+ 	listeners.mu.Unlock()
+ 
+ 	cleanup := func() {
++		if listener.stopDelivery != nil {
++			listener.stopDelivery()
++		}
+ 		// If fdC is closed on the C side, then we end up calling
+ 		// into cleanup twice. Be careful to avoid syscall.Close
+ 		// twice as the FD may have been reallocated.
+@@ -318,7 +335,15 @@
+ 				netConn.Close()
+ 			}
+ 
+-			syscall.Close(int(connFd)) // now owned by recvmsg
++			if err == nil && listener.received != nil {
++				select {
++				case <-listener.received:
++				case <-listener.deliveryStopped:
++					syscall.Close(int(connFd))
++					return
++				}
++			}
++			syscall.Close(int(connFd))
+ 		}
+ 	}()
+ 
+@@ -351,19 +376,28 @@
+ 	var n, oobn int
+ 	for n < len(data) {
+ 		buf := data[n:]
++		oob := cbuf
+ 		if n > 0 {
+ 			// the cmsg rode with the record's first byte; only the tail remains
+-			cbuf = nil
+-		}
+-		nn, on, _, _, err := syscall.Recvmsg(int(listenerFd), buf, cbuf, recvFlags)
+-		n += nn
++			oob = nil
++		}
++		nn, on, _, _, err := syscall.Recvmsg(int(listenerFd), buf, oob, recvFlags)
+ 		if nn > 0 {
++			n += nn
++		}
++		if on > 0 {
+ 			oobn = on
+ 		}
+ 		if err == syscall.EINTR {
+ 			continue // partial bytes stay record-aligned, keep draining
+ 		}
+ 		if err != nil {
++			if ln.stopDelivery != nil && err != syscall.EAGAIN {
++				// A failed receive may dispose of the queued right. End the
++				// delivery loop instead of retaining its sender indefinitely.
++				ln.stopDelivery()
++				ln.ln.Close()
++			}
+ 			return ln.s.recErr(err)
+ 		}
+ 		if nn == 0 {
+@@ -388,6 +422,12 @@
+ 	}
+ 	fd := C.int(fds[0])
+ 	closeOnExec(int(fd))
++	if ln.received != nil {
++		select {
++		case ln.received <- struct{}{}:
++		case <-ln.deliveryStopped:
++		}
++	}
+ 
+ 	// the entry must exist before C can learn this fd number
+ 	addrLen := bytes.IndexByte(data, 0)

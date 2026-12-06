@@ -66,6 +66,9 @@ test('closing or accepting on one listener generation preserves other live liste
       const lanes = []
       const sockets = []
       async function deliver(lane) {
+        const seq = (globalThis.__marker_seq = (globalThis.__marker_seq || 0) + 1)
+        function state(s) { return {rx:s.bytesRead,tx:s.bytesWritten,fd:s._handle?.fd,ended:s.readableEnded,closed:s.closed,finished:s.writableFinished,rs:s.readyState,buf:s.readableLength} }
+
         lane.pending ??= observedAccept(lane.listener)
         const dialed = await bounded(client.dial(ip + ':' + lane.port), 'dial')
         sockets.push(dialed)
@@ -74,9 +77,21 @@ test('closing or accepting on one listener generation preserves other live liste
         sockets.push(socket)
         lane.pending = undefined
         const marker = Buffer.from([lane.port & 255, lane.generation])
-        const received = bytesUntilEOF(socket)
+        const chunks = []
+        const eof = once(socket, 'end')
+        socket.on('data', chunk=>chunks.push(chunk))
+        const received = eof.then(()=>Buffer.concat(chunks))
+        const snapshot = () => JSON.stringify({seq,trace,port:lane.port,gen:lane.generation,d:state(dialed),s:state(socket),parts:chunks.map(x=>x.toString('hex'))})
+        console.error('JSBEGIN',snapshot())
+        const warn = setTimeout(()=>console.error('SLOW 3s',snapshot()),3000)
+        const alarm = setTimeout(()=>console.error('HANG 15s',snapshot()),15000)
+
         dialed.end(marker)
-        assert.deepEqual(await bounded(received, 'delivered marker'), marker)
+        try {
+          const [value]=await Promise.race([received.then(bytes=>[bytes]),delay(16_000,null,{ref:false}).then(()=>{throw Error('marker timeout '+snapshot())})])
+          console.error('JSEND',snapshot())
+          assert.deepEqual(value,marker)
+        } finally { clearTimeout(warn); clearTimeout(alarm) }
         socket.end()
         dialed.destroy()
         socket.destroy()

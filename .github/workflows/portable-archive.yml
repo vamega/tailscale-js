@@ -1,0 +1,92 @@
+name: Debian archive portability
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/portable-archive.yml'
+      - '.github/actions/libtailscale/**'
+      - '*.js'
+      - 'native/**'
+      - 'nix/control_test.go'
+      - 'nix/flake.lock'
+      - 'package.json'
+      - 'scripts/build.mjs'
+      - 'tools/pack-native.mjs'
+      - 'test/native.test.mjs'
+      - 'test/fixtures/**'
+  schedule:
+    - cron: '13 5 * * 1'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  pack:
+    runs-on: ubuntu-24.04
+    container: node:22-bookworm
+    timeout-minutes: 40
+    outputs:
+      archive_sha256: ${{ steps.archive.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - id: revision
+        run: node -e 'console.log("sha=" + JSON.parse(require("node:fs").readFileSync("nix/flake.lock")).nodes.libtailscale.locked.rev)' >> "$GITHUB_OUTPUT"
+      - uses: ./.github/actions/libtailscale
+        with:
+          revision: ${{ steps.revision.outputs.sha }}
+          name: bookworm
+          fixture: 'true'
+      - id: archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm run build
+          out="$PWD/portable"
+          archive=$(node tools/pack-native.mjs "$out")
+          echo "sha256=$(sha256sum "$archive" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          cp "$TSTESTCONTROL" "$out/tstestcontrol"
+          cp test/native.test.mjs "$out/"
+          mkdir "$out/fixtures"
+          cp test/fixtures/{tailnet,control,pending-registration}.mjs "$out/fixtures/"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: debian-native-consumer
+          path: portable/
+          if-no-files-found: error
+          retention-days: 2
+          compression-level: 0
+
+  consume:
+    needs: pack
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        distro: [bookworm, trixie]
+    container: node:22-${{ matrix.distro }}-slim
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: debian-native-consumer
+          path: consumer
+      - name: Install unzip for Bun setup
+        run: apt-get -qq update && apt-get -qq install --no-install-recommends -y unzip
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.4.4'
+      - name: Install the exact Bookworm archive and exchange traffic between private peers
+        working-directory: consumer
+        shell: bash
+        env:
+          ARCHIVE_SHA256: ${{ needs.pack.outputs.archive_sha256 }}
+        run: |
+          set -euo pipefail
+          sha256sum --check <<< "$ARCHIVE_SHA256  $(basename ./*.tgz)"
+          chmod +x tstestcontrol
+          export TSTESTCONTROL="$PWD/tstestcontrol"
+          printf '{"name":"portable-consumer","private":true,"type":"module"}\n' > package.json
+          npm install --offline --no-audit --no-fund --ignore-scripts ./*.tgz
+          node --test native.test.mjs
+          bun test ./native.test.mjs

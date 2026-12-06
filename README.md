@@ -40,6 +40,16 @@ The drop-in check also repeats concurrent peer startup and transfer in fresh Nod
 
 The companion Nix job packages the candidate with the pinned Nix compiler, libc and release build recipe, then runs real peer transfers on Node and Bun. From the devshell, reproduce its package build with `bash nix/build-candidate.sh /path/to/libtailscale FULL_COMMIT_SHA`. The script vendors dependencies using upstream's committed checksums, prints the dependency hash for a future pin update, and builds the library in a Nix derivation. If upstream needs a newer Go compiler, the Nix job reports the incompatibility while the ordinary runner can still test with upstream's specified Go version.
 
+### Qualify a dependency update
+
+To check a specific libtailscale commit before changing the baseline, enter its full SHA in the workflow's **Run workflow** form, or use the fork's CLI command:
+
+```sh
+gh workflow run compatibility.yml --repo vamega/tailscale-js --ref main -f libtailscale_sha=FULL_COMMIT_SHA
+```
+
+A failing drop-in check with a passing header rebuild means existing addons need investigation before consumers can switch libraries. For a Nix-only failure, check the candidate's required Go version and vendor hash in the job log. After qualifying a revision, update the lock and vendor hash together, then run the main matrix against the new baseline. When changing runtime support, exercise the oldest promised Node and Bun versions and update the engines, workflow and documented minimums together. [Hosted compatibility runs](https://github.com/vamega/tailscale-js/actions/workflows/compatibility.yml)
+
 ## Bundle a native npm archive
 
 Run `node tools/pack-native.mjs ./dist` in this checkout after building the addon. It writes a target-specific archive alongside any source archive. Install it with `npm install ./dist/<archive>.tgz` or `bun add ./dist/<archive>.tgz`. It contains the same JS, TypeScript declarations and native source, plus the addon, an adjacent libtailscale, its SHA-256 and its license. The consumer can install offline with lifecycle scripts disabled. The library path override still takes precedence. To package a custom libtailscale build, set `LIBTAILSCALE_SO_PATH` and `LIBTAILSCALE_LICENSE` to its shared object and license.

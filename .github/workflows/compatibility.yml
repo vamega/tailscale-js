@@ -139,21 +139,36 @@ jobs:
           revision: ${{ needs.revisions.outputs.baseline }}
           name: baseline
           fixture: 'true'
-      - run: npm ci --ignore-scripts && npm run build
+      - id: baseline_addon
+        run: npm ci --ignore-scripts && npm run build
       - uses: ./.github/actions/libtailscale
+        id: candidate
         with:
           revision: ${{ needs.revisions.outputs.candidate }}
           name: candidate
-      - name: Use the baseline addon with the candidate shared library
-        run: npm test && npm run test:bun
+      - name: Use the baseline addon with the candidate library on Node
+        id: drop_in_node
+        run: npm test
+      - name: Use the baseline addon with the candidate library on Bun
+        if: ${{ !cancelled() && steps.candidate.outcome == 'success' }}
+        run: npm run test:bun
       - name: Repeat concurrent peer startup and traffic in fresh Node processes
+        if: ${{ !cancelled() && steps.drop_in_node.outcome == 'success' }}
         run: |
           for trial in 1 2 3; do
             echo "Peer startup trial $trial"
             node --test --test-name-pattern='real peers exchange binary streams' test/native.test.mjs
           done
-      - name: Rebuild against the candidate headers and retest
-        run: npm run build && npm test && npm run test:bun
+      - name: Rebuild against the candidate headers
+        id: rebuild
+        if: ${{ !cancelled() && steps.baseline_addon.outcome == 'success' && steps.candidate.outcome == 'success' }}
+        run: npm run build
+      - name: Exercise the rebuilt addon on Node
+        if: ${{ !cancelled() && steps.rebuild.outcome == 'success' }}
+        run: npm test
+      - name: Exercise the rebuilt addon on Bun
+        if: ${{ !cancelled() && steps.rebuild.outcome == 'success' }}
+        run: npm run test:bun
 
   upstream-nix:
     needs: revisions

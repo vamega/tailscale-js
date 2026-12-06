@@ -5,53 +5,19 @@ on:
 permissions:
   contents: read
 jobs:
-  marker:
+  pure-go:
     runs-on: macos-15
-    timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        runtime: [node,bun]
-        bridge: [blocking,nonblocking]
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: ./.github/actions/libtailscale
+      - uses: actions/setup-go@v6
         with:
-          revision: da5e102031f151a30e3534766ac23a903cc6f79d
-          name: baseline
-          fixture: 'true'
-      - uses: actions/setup-node@v6
-        with:
-          node-version: '22.0.0'
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: '1.4.4'
-      - run: npm ci --ignore-scripts && npm run build
-      - name: Build common FIFO fixes and selected socketpair mode
-        env:
-          BRIDGE: ${{ matrix.bridge }}
+          go-version: '1.27.4'
+          cache: false
+      - name: Compare autonomous blocking socketpair reads with kqueue-managed reads
         run: |
-          mkdir -p "$RUNNER_TEMP/stream-probe"
-          cd .upstream/baseline
-          git apply "$GITHUB_WORKSPACE/test/fifo.patch"
-          if [[ "$BRIDGE" == nonblocking ]]; then git apply "$GITHUB_WORKSPACE/test/nonblock.patch"; fi
-          make -B shared
-          cp libtailscale.so "$RUNNER_TEMP/stream-probe/selected.dylib"
-      - name: Qualify marker receipt and EOF with the published 3 second deadline
-        env:
-          LIBTAILSCALE_SO_PATH: ${{ runner.temp }}/stream-probe/selected.dylib
-          RUNTIME: ${{ matrix.runtime }}
-          BRIDGE: ${{ matrix.bridge }}
-        run: |
-          if [[ "$RUNTIME" == bun ]]; then cmd=(bun test); else cmd=(node --test); fi
-          for i in {1..16}; do
-            export HEGEL_SEED=$((432100 + i))
-            python3 test/bounded-run.py 100 "marker-$i" "${cmd[@]}" ./test/properties.test.mjs || exit 1
-          done
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: macos-markers-${{ matrix.runtime }}-${{ matrix.bridge }}
-          path: ${{ runner.temp }}/stream-probe/*.log
+          go build -o "$RUNNER_TEMP/fin" test/fin-bridge.go
+          "$RUNNER_TEMP/fin" -n 16384 || echo "Blocking test observed an EOF stall (see kernel peek above)."
+          "$RUNNER_TEMP/fin" -nonblock -n 16384

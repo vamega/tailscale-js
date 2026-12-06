@@ -154,3 +154,31 @@ jobs:
           done
       - name: Rebuild against the candidate headers and retest
         run: npm run build && npm test && npm run test:bun
+
+  upstream-nix:
+    needs: revisions
+    if: needs.revisions.outputs.candidate != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: tailscale/libtailscale
+          ref: ${{ needs.revisions.outputs.candidate }}
+          path: .upstream/candidate
+          persist-credentials: false
+      - uses: cachix/install-nix-action@v32
+      - name: Package the candidate with the pinned Nix toolchain and exercise real peers
+        env:
+          CANDIDATE: ${{ needs.revisions.outputs.candidate }}
+        run: |
+          nix develop ./nix -c bash -eu -o pipefail <<'CHECK'
+            out=$(bash nix/build-candidate.sh .upstream/candidate "$CANDIDATE")
+            export LIBTAILSCALE_PATH="$out/lib/libtailscale.so" LIBTAILSCALE_INCLUDE_DIR="$out/include"
+            npm run build
+            node --test --test-name-pattern='real peers exchange binary streams' test/native.test.mjs
+            bun test --test-name-pattern='real peers exchange binary streams' ./test/native.test.mjs
+          CHECK

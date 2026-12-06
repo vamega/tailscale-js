@@ -5,6 +5,7 @@ COPY nix/flake.lock /tmp/flake-lock.json
 RUN node -p "require('/tmp/flake-lock.json').nodes.libtailscale.locked.rev" > /tmp/libtailscale-rev
 
 FROM docker.io/library/golang:1.27.4-bookworm AS native
+RUN apt-get update && apt-get install -y --no-install-recommends patch && rm -rf /var/lib/apt/lists/*
 ARG LIBTAILSCALE_REV
 COPY --from=revision /tmp/libtailscale-rev /tmp/libtailscale-rev
 COPY nix/patches /release/nix/patches

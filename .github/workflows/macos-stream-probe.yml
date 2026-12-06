@@ -46,6 +46,7 @@ jobs:
         run: |
           cd .upstream/baseline
           git apply "$GITHUB_WORKSPACE/test/fd-cleanup-pr69.patch"
+          git apply "$GITHUB_WORKSPACE/test/conn-failure.patch"
           git apply "$GITHUB_WORKSPACE/test/receive-fifo.patch"
           cp "$GITHUB_WORKSPACE/test/mac-queue/receive_test.go" .
           cp tailscale.go "$RUNNER_TEMP/stream-probe/held.go"
@@ -68,7 +69,7 @@ jobs:
           fi
           grep 'unexpected flags' "$RUNNER_TEMP/stream-probe/blocking-go.log"
           git apply "$GITHUB_WORKSPACE/test/darwin-pollable-bridge.patch"
-          go test -v -count=2 -run '^(TestQueuedListeners|TestReceiveConnShortRecord|TestConnCleanupAfterFDReuse|TestDarwinBridgeHalfClose)$' -timeout=100s . | tee "$RUNNER_TEMP/stream-probe/patched-go.log"
+          go test -v -count=2 -run '^(TestQueuedListeners|TestReceiveConnShortRecord|TestConnCleanupAfterFDReuse|TestConnSetupClosesOnEMFILE|TestDarwinBridgeHalfClose)$' -timeout=100s . | tee "$RUNNER_TEMP/stream-probe/patched-go.log"
           make -B shared
           cp libtailscale.so "$RUNNER_TEMP/stream-probe/retained.dylib"
       - name: Verify raw C API with bytes prequeued and unrelated Unix socket churn

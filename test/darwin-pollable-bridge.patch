@@ -1,9 +1,7 @@
-diff --git a/tailscale.go b/tailscale.go
-index ed6272d..a62288b 100644
 --- a/tailscale.go
 +++ b/tailscale.go
-@@ -548,14 +548,24 @@ func newConn(s *server, netConn net.Conn) (C.int, error) {
- 	if err != nil {
+@@ -548,14 +548,25 @@
+ 		netConn.Close()
  		return -1, err
  	}
 -	r := os.NewFile(uintptr(fds[1]), "socketpair-r")
@@ -14,6 +12,7 @@ index ed6272d..a62288b 100644
 +		if err := syscall.SetNonblock(bridgeFD, true); err != nil {
 +			syscall.Close(bridgeFD)
 +			syscall.Close(fds[0])
++			netConn.Close()
 +			return -1, err
 +		}
 +	}
@@ -29,7 +28,7 @@ index ed6272d..a62288b 100644
  
  	conns.mu.Lock()
  	if conns.m == nil {
-@@ -580,15 +590,14 @@ func newConn(s *server, netConn net.Conn) (C.int, error) {
+@@ -580,15 +591,14 @@
  		r.Close()
  		netConn.Close()
  	}
@@ -47,7 +46,7 @@ index ed6272d..a62288b 100644
  		if cr, ok := netConn.(interface{ CloseRead() error }); ok {
  			cr.CloseRead()
  		}
-@@ -597,7 +606,7 @@ func newConn(s *server, netConn net.Conn) (C.int, error) {
+@@ -597,7 +607,7 @@
  		defer copies.Done()
  		var b [1 << 16]byte
  		io.CopyBuffer(netConn, r, b[:])
@@ -56,11 +55,3 @@ index ed6272d..a62288b 100644
  		if cw, ok := netConn.(interface{ CloseWrite() error }); ok {
  			cw.CloseWrite()
  		}
-@@ -666,6 +675,7 @@ func TsnetDial(sd C.int, network, addr *C.char, connOut *C.int) C.int {
- 	s.started = true
- 	fd, err := newConn(s, netConn)
- 	if err != nil {
-+		netConn.Close()
- 		return s.recErr(err)
- 	}
- 	*connOut = fd

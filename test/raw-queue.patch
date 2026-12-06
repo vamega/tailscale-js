@@ -21,10 +21,10 @@ index 71d17a4..d69a26d 100644
 +}
 diff --git a/tsnetctest/queued.go b/tsnetctest/queued.go
 new file mode 100644
-index 0000000..c08aaeb
+index 0000000..18d5425
 --- /dev/null
 +++ b/tsnetctest/queued.go
-@@ -0,0 +1,186 @@
+@@ -0,0 +1,189 @@
 +// Copyright (c) Tailscale Inc & AUTHORS
 +// SPDX-License-Identifier: BSD-3-Clause
 +
@@ -173,7 +173,10 @@ index 0000000..c08aaeb
 +			// After a node close the application still owns its listener fd
 +			// and must release any unread rights the kernel queued on it.
 +			if mode == "close-server" {
++				// The remote TCP stack can take time to detect a peer that
++				// shut down completely. Check cancellation locally above.
 +				listener.Close()
++				return
 +			}
 +			for i, f := range clients {
 +				var b [1]byte

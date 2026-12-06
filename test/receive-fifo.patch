@@ -1,5 +1,5 @@
 diff --git a/tailscale.go b/tailscale.go
-index 0f693bc..06312d8 100644
+index 0f693bc..488852d 100644
 --- a/tailscale.go
 +++ b/tailscale.go
 @@ -16,6 +16,7 @@ import (
@@ -53,7 +53,7 @@ index 0f693bc..06312d8 100644
  	if !s.started {
  		// Server was never started, nothing to close.
  		return 0
-@@ -249,39 +269,48 @@ func TsnetListen(sd C.int, network, addr *C.char, listenerOut *C.int) C.int {
+@@ -249,39 +269,57 @@ func TsnetListen(sd C.int, network, addr *C.char, listenerOut *C.int) C.int {
  	sp := fds[1]
  	fdC := C.int(fds[0])
  
@@ -61,7 +61,7 @@ index 0f693bc..06312d8 100644
 -	if listeners.m == nil {
 -		listeners.m = map[C.int]*listener{}
 -	}
- 	listener := &listener{s: s, ln: ln, fd: sp, m: map[C.int]string{}}
+-	listener := &listener{s: s, ln: ln, fd: sp, m: map[C.int]string{}}
 -	listeners.m[fdC] = listener
 -	listeners.mu.Unlock()
 -
@@ -69,33 +69,43 @@ index 0f693bc..06312d8 100644
 -		// If fdC is closed on the C side, then we end up calling
 -		// into cleanup twice. Be careful to avoid syscall.Close
 -		// twice as the FD may have been reallocated.
-+	listener.stop = sync.OnceFunc(func() {
++	l := &listener{s: s, ln: ln, fd: sp, m: map[C.int]string{}}
++	l.stop = sync.OnceFunc(func() {
  		listeners.mu.Lock()
 -		if tsLn, ok := listeners.m[fdC]; ok && tsLn.ln == ln {
-+		if listeners.m[fdC] == listener {
++		if listeners.m[fdC] == l {
  			delete(listeners.m, fdC)
 -			syscall.Close(sp)
  		}
  		listeners.mu.Unlock()
  
-+		listener.mu.Lock()
-+		listener.closed = true
-+		for _, fd := range listener.held {
++		l.mu.Lock()
++		l.closed = true
++		for _, fd := range l.held {
 +			syscall.Close(fd)
 +		}
-+		listener.held = nil
-+		listener.mu.Unlock()
++		l.held = nil
++		l.mu.Unlock()
 +		// Wake both goroutines and outstanding C receives. Keep sp owned
 +		// until every goroutine that may issue a syscall on it has exited.
 +		syscall.Shutdown(sp, syscall.SHUT_RDWR)
- 		ln.Close()
++		ln.Close()
 +	})
++	servers.mu.Lock()
++	if servers.m[sd] != s {
++		servers.mu.Unlock()
++		syscall.Close(sp)
++		syscall.Close(int(fdC))
+ 		ln.Close()
++		return C.EBADF
++	}
 +	listeners.mu.Lock()
 +	if listeners.m == nil {
 +		listeners.m = map[C.int]*listener{}
  	}
-+	listeners.m[fdC] = listener
++	listeners.m[fdC] = l
 +	listeners.mu.Unlock()
++	servers.mu.Unlock()
 +
 +	sent := make(chan struct{})
  	go func() {
@@ -113,24 +123,34 @@ index 0f693bc..06312d8 100644
 +				break
 +			}
 +		}
-+		listener.stop()
++		l.stop()
 +		<-sent
 +		syscall.Close(sp)
  	}()
  	go func() {
 -		defer cleanup()
 +		defer close(sent)
-+		defer listener.stop()
++		defer l.stop()
  		for {
  			netConn, err := ln.Accept()
  			if err != nil {
-@@ -307,18 +336,15 @@ func TsnetListen(sd C.int, network, addr *C.char, listenerOut *C.int) C.int {
+@@ -307,18 +345,25 @@ func TsnetListen(sd C.int, network, addr *C.char, listenerOut *C.int) C.int {
  			var addrRec [listenAddrLen]byte
  			copy(addrRec[:], ip)
  
 -			rights := syscall.UnixRights(int(connFd))
 -			err = syscall.Sendmsg(sp, addrRec[:], rights, nil, 0)
-+			err = listener.sendConn(int(connFd), addrRec[:])
++			// A descriptor limit reached before sending is local to this
++			// connection; the next connection may still succeed.
++			if err := l.hold(int(connFd)); err != nil {
++				if s.s.Logf != nil {
++					s.s.Logf("libtailscale.accept: retain connection: %v", err)
++				}
++				syscall.Close(int(connFd))
++				netConn.Close()
++				continue
++			}
++			err = l.sendConn(int(connFd), addrRec[:])
 +			syscall.Close(int(connFd))
  			if err != nil {
 -				// a failed sendmsg delivered nothing (sp being closed is
@@ -147,7 +167,7 @@ index 0f693bc..06312d8 100644
  		}
  	}()
  
-@@ -326,75 +352,94 @@ func TsnetListen(sd C.int, network, addr *C.char, listenerOut *C.int) C.int {
+@@ -326,75 +371,103 @@ func TsnetListen(sd C.int, network, addr *C.char, listenerOut *C.int) C.int {
  	return 0
  }
  
@@ -159,8 +179,26 @@ index 0f693bc..06312d8 100644
 -
 -	if ln == nil {
 -		return C.EBADF
--	}
--
++// hold keeps the Darwin socket externally referenced until recvmsg installs
++// another descriptor. Otherwise XNU's Unix socket GC can flush its queued
++// data while the only reference is in an outstanding SCM_RIGHTS record.
++func (l *listener) hold(fd int) error {
++	if runtime.GOOS != "darwin" {
++		return nil
++	}
++	l.mu.Lock()
++	defer l.mu.Unlock()
++	if l.closed {
++		return net.ErrClosed
+ 	}
++	held, err := unix.FcntlInt(uintptr(fd), unix.F_DUPFD_CLOEXEC, 0)
++	if err != nil {
++		return err
++	}
++	l.held = append(l.held, held)
++	return nil
++}
+ 
 -	// One record per connection: the fd via SCM_RIGHTS plus its remote
 -	// IP. The fd parsed below is the number the kernel installed, i.e.
 -	// the number C will hold, and it is close-on-exec (via recvFlags on
@@ -176,37 +214,20 @@ index 0f693bc..06312d8 100644
 -	var n, oobn int
 -	for n < len(data) {
 -		buf := data[n:]
--		if n > 0 {
--			// the cmsg rode with the record's first byte; only the tail remains
--			cbuf = nil
-+// sendConn keeps the Darwin socket externally referenced until recvmsg installs
-+// another descriptor. Without that reference XNU's Unix socket GC can flush
-+// a socket while it is still waiting in a reachable SCM_RIGHTS message.
 +func (l *listener) sendConn(fd int, record []byte) error {
-+	if runtime.GOOS == "darwin" {
-+		held, err := unix.FcntlInt(uintptr(fd), unix.F_DUPFD_CLOEXEC, 0)
-+		if err != nil {
-+			return err
- 		}
--		nn, on, _, _, err := syscall.Recvmsg(int(listenerFd), buf, cbuf, recvFlags)
--		n += nn
--		if nn > 0 {
--			oobn = on
-+		l.mu.Lock()
-+		if l.closed {
-+			l.mu.Unlock()
-+			syscall.Close(held)
-+			return net.ErrClosed
-+		}
-+		l.held = append(l.held, held)
-+		l.mu.Unlock()
-+	}
 +	// Only the producer uses fd, so a concurrent accept or shutdown can
 +	// close its separately retained reference without redirecting this send.
 +	rights := syscall.UnixRights(fd)
 +	for len(record) > 0 {
 +		n, err := syscall.SendmsgN(l.fd, record, rights, nil, 0)
-+		if n > 0 {
+ 		if n > 0 {
+-			// the cmsg rode with the record's first byte; only the tail remains
+-			cbuf = nil
+-		}
+-		nn, on, _, _, err := syscall.Recvmsg(int(listenerFd), buf, cbuf, recvFlags)
+-		n += nn
+-		if nn > 0 {
+-			oobn = on
 +			record = record[n:]
 +			rights = nil
  		}
@@ -282,6 +303,12 @@ index 0f693bc..06312d8 100644
 +		return C.EBADF
 +	}
 +	if runtime.GOOS == "darwin" {
++		if len(ln.held) == 0 {
++			ln.mu.Unlock()
++			syscall.Close(received)
++			ln.stop()
++			return ln.s.recErr(fmt.Errorf("libtailscale: no retained descriptor for connection"))
++		}
 +		syscall.Close(ln.held[0])
 +		ln.held = ln.held[1:]
 +		if len(ln.held) == 0 {
@@ -291,7 +318,7 @@ index 0f693bc..06312d8 100644
  	ln.m[fd] = string(data[:addrLen])
  	ln.mu.Unlock()
  
-@@ -403,6 +448,67 @@ func TsnetAccept(listenerFd C.int, connOut *C.int) C.int {
+@@ -403,6 +476,67 @@ func TsnetAccept(listenerFd C.int, connOut *C.int) C.int {
  	return 0
  }
  

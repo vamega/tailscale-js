@@ -4,8 +4,6 @@
 #include <dlfcn.h>
 #include <fcntl.h>
 #include <poll.h>
-#include <sys/ioctl.h>
-#include <cstdio>
 #include <sys/socket.h>
 #include <unistd.h>
 
@@ -139,13 +137,6 @@ struct Call {
             auto fn = op == "listen" ? api.ts_listen : api.ts_dial;
             rc = fn(handle, first.c_str(), second.c_str(), &result);
             ownsResult = rc == 0;
-        } else if (op == "peek") {
-            unsigned char buffer[32] = {};
-            int avail = -1;
-            ioctl(handle, FIONREAD, &avail);
-            int got = recv(handle, buffer, sizeof(buffer), MSG_PEEK | MSG_DONTWAIT);
-            int err = got < 0 ? errno : 0;
-            fprintf(stderr, "PEEK fd=%d avail=%d got=%d err=%d octet=%u\n", handle, avail, got, err, buffer[0]);
         } else if (op == "accept") {
             rc = api.ts_accept(handle, &result);
             ownsResult = rc == 0;

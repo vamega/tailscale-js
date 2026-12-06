@@ -160,7 +160,6 @@ async function roundTrip(client, address, payload) {
     const response = read()
     socket.end(payload)
     const echo = await response
-    if (echo.length !== payload.length) console.error('FAILED client', { address, tx:socket.bytesWritten, rx:socket.bytesRead, expected:payload.length, got:echo.length, marker:payload[0], ended:socket.readableEnded })
     assert.equal(echo.length, payload.length)
     assert.ok(echo.equals(payload), 'echo differed from the bytes sent')
   } finally {
@@ -193,9 +192,6 @@ test('real peers exchange binary streams concurrently and report the right peer 
         const socket = await listener.accept()
         streams.add(socket)
         const peer = socket.tailnetRemoteAddress
-        const fd = socket._handle?.fd
-        socket.once('close', () => console.error('JS peer', fd, peer, socket.bytesWritten, socket.bytesRead))
-
         assert.ok(ips.includes(peer), 'unrecognized accepted peer address')
         // Each message starts with its client index. Verify that the peer
         // metadata is for this stream, even when descriptor numbers repeat.

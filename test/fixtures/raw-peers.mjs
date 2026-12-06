@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import { closeSync, readSync, writeSync } from 'node:fs'
-import { isIPv4, isIPv6 } from 'node:net'
+import { createServer, createConnection, isIPv4, isIPv6 } from 'node:net'
+import { once } from "node:events"
+import { loadBinding } from "../../binding.js"
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import * as raw from 'tailscale-js/libtailscale'
@@ -52,6 +54,44 @@ try {
   assert.equal(readSync(dialed, octet), 1)
   assert.equal(octet[0], 0x00)
 
+  // Queue bytes and EOF before accept. Close unrelated AF_UNIX streams
+  // while the connection descriptor is carried in a listener message.
+  // A released sender descriptor can let XNU discard these queued bytes.
+  const churn = createServer(socket => socket.end())
+  const path = join(dir, 'churn.sock')
+  churn.listen(path)
+  await once(churn, 'listening')
+  try {
+    for (let i = 0; i < 8; i++) {
+      const marker = Buffer.from([i, 0xff, 0x00])
+      const sending = value(raw.tailscale_dial(client, { addr: serverIP + ':1999' }))
+      try {
+        assert.equal(writeSync(sending, marker), marker.length)
+      } finally {
+        closeSync(sending)
+      }
+      const deadline = Date.now() + 3000
+      while (!loadBinding().call('readable', listener)) {
+        assert.ok(Date.now() < deadline, 'connection was never queued for accept')
+        await delay(1)
+      }
+      for (let turn = 0; turn < 4; turn++) {
+        const unrelated = createConnection(path)
+        unrelated.resume()
+        await once(unrelated, 'close')
+      }
+      const received = value(raw.tailscale_accept(listener))
+      try {
+        const octets = []
+        while (readSync(received, octet)) octets.push(octet[0])
+        assert.deepEqual(Buffer.from(octets), marker, 'queued bytes must survive until accept')
+      } finally {
+        closeSync(received)
+      }
+    }
+  } finally {
+    await new Promise(resolve => churn.close(resolve))
+  }
   const serverV6 = value(raw.tailscale_getips(server)).find(isIPv6)
   const clientV6 = value(raw.tailscale_getips(client)).find(isIPv6)
   assert.ok(serverV6 && clientV6)

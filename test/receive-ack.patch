@@ -1,56 +1,107 @@
 --- a/tailscale.go
 +++ b/tailscale.go
-@@ -58,6 +58,8 @@
+@@ -16,6 +16,7 @@
+ 	"net"
+ 	"os"
+ 	"regexp"
++	"runtime"
+ 	"strconv"
+ 	"strings"
+ 	"sync"
+@@ -58,6 +59,13 @@
  }
  
  type listener struct {
-+ received chan struct{}
-+ closed chan struct{}
++	// On Darwin, unp_gc can flush a Unix socket when the sender's final
++	// reference is in an outstanding SCM_RIGHTS message. Retain that
++	// descriptor until recvmsg has installed the receiver's reference.
++	received        chan struct{}
++	stopDelivery    context.CancelFunc
++	deliveryStopped <-chan struct{}
++
  	s  *server
  	ln net.Listener
  	fd int // go side fd of socketpair sent to C
-@@ -253,11 +255,13 @@
- 	if listeners.m == nil {
+@@ -254,10 +262,19 @@
  		listeners.m = map[C.int]*listener{}
  	}
--	listener := &listener{s: s, ln: ln, fd: sp, m: map[C.int]string{}}
-+	listener := &listener{received: make(chan struct{}), closed: make(chan struct{}), s: s, ln: ln, fd: sp, m: map[C.int]string{}}
+ 	listener := &listener{s: s, ln: ln, fd: sp, m: map[C.int]string{}}
++	if runtime.GOOS == "darwin" {
++		ctx, cancel := context.WithCancel(context.Background())
++		listener.received = make(chan struct{})
++		listener.stopDelivery = cancel
++		listener.deliveryStopped = ctx.Done()
++	}
  	listeners.m[fdC] = listener
  	listeners.mu.Unlock()
  
-+	var closing sync.Once
  	cleanup := func() {
-+		closing.Do(func(){close(listener.closed)})
++		if listener.stopDelivery != nil {
++			listener.stopDelivery()
++		}
  		// If fdC is closed on the C side, then we end up calling
  		// into cleanup twice. Be careful to avoid syscall.Close
  		// twice as the FD may have been reallocated.
-@@ -318,7 +322,16 @@
+@@ -318,7 +335,15 @@
  				netConn.Close()
  			}
  
 -			syscall.Close(int(connFd)) // now owned by recvmsg
-+			if err == nil {
-+                // Darwin can flush a Unix socket when its only reference is an
-+                // SCM_RIGHTS message awaiting recvmsg. Keep the sender-side
-+                // descriptor open until the recipient has installed its own.
-+                select {
-+                case <-listener.received:
-+                case <-listener.closed:
-+                }
-+            }
-+            syscall.Close(int(connFd))
++			if err == nil && listener.received != nil {
++				select {
++				case <-listener.received:
++				case <-listener.deliveryStopped:
++					syscall.Close(int(connFd))
++					return
++				}
++			}
++			syscall.Close(int(connFd))
  		}
  	}()
  
-@@ -372,6 +385,11 @@
+@@ -351,19 +376,28 @@
+ 	var n, oobn int
+ 	for n < len(data) {
+ 		buf := data[n:]
++		oob := cbuf
+ 		if n > 0 {
+ 			// the cmsg rode with the record's first byte; only the tail remains
+-			cbuf = nil
+-		}
+-		nn, on, _, _, err := syscall.Recvmsg(int(listenerFd), buf, cbuf, recvFlags)
+-		n += nn
++			oob = nil
++		}
++		nn, on, _, _, err := syscall.Recvmsg(int(listenerFd), buf, oob, recvFlags)
+ 		if nn > 0 {
++			n += nn
++		}
++		if on > 0 {
+ 			oobn = on
  		}
+ 		if err == syscall.EINTR {
+ 			continue // partial bytes stay record-aligned, keep draining
+ 		}
+ 		if err != nil {
++			if ln.stopDelivery != nil && err != syscall.EAGAIN {
++				// A failed receive may dispose of the queued right. End the
++				// delivery loop instead of retaining its sender indefinitely.
++				ln.stopDelivery()
++				ln.ln.Close()
++			}
+ 			return ln.s.recErr(err)
+ 		}
+ 		if nn == 0 {
+@@ -388,6 +422,12 @@
  	}
+ 	fd := C.int(fds[0])
+ 	closeOnExec(int(fd))
++	if ln.received != nil {
++		select {
++		case ln.received <- struct{}{}:
++		case <-ln.deliveryStopped:
++		}
++	}
  
-+	select {
-+ case ln.received <- struct{}{}:
-+ case <-ln.closed:
-+ }
-+
- 	scms, err := syscall.ParseSocketControlMessage(cbuf[:oobn])
- 	if err != nil {
- 		return ln.s.recErr(err)
+ 	// the entry must exist before C can learn this fd number
+ 	addrLen := bytes.IndexByte(data, 0)

@@ -19,6 +19,9 @@
 #include <string>
 #include <thread>
 #include <vector>
+#ifdef __linux__
+#include "child-watcher.h"
+#endif
 
 namespace {
 #define TS_SYMBOLS(X) X(new) X(start) X(up) X(close) X(set_dir) X(set_hostname) \
@@ -64,12 +67,32 @@ napi_value jsError(napi_env env, const std::string& message) {
     return error;
 }
 
+#ifdef __linux__
+napi_value prepareChildWatcher(napi_env env, napi_callback_info info) {
+    try {
+        size_t argc = 2;
+        napi_value argv[2];
+        check(napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr));
+        if (argc != 2) throw std::invalid_argument("expected main-thread status and libtailscale path");
+        bool mainThread;
+        check(napi_get_value_bool(env, argv[0], &mainThread));
+        child_watcher::prepare(env, mainThread, stringArg(env, argv[1]));
+        return nullptr;
+    } catch (const std::exception& e) {
+        napi_throw_error(env, nullptr, e.what());
+        return nullptr;
+    }
+}
+#endif
+
 napi_value openLibrary(napi_env env, napi_callback_info info) {
     try {
-        size_t argc = 1;
-        napi_value argv[1];
+        size_t argc = 2;
+        napi_value argv[2];
         check(napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr));
-        if (argc != 1) throw std::invalid_argument("expected libtailscale path");
+        if (!argc) throw std::invalid_argument("expected libtailscale path");
+        bool requireChildWatcher = false;
+        if (argc == 2) check(napi_get_value_bool(env, argv[1], &requireChildWatcher));
         const std::string path = stringArg(env, argv[0]);
         std::call_once(initialized, [&] {
             // Go shared objects own running threads and must remain loaded.
@@ -95,6 +118,9 @@ napi_value openLibrary(napi_env env, napi_callback_info info) {
             if (existing != loadedLibrary)
                 throw std::runtime_error("another libtailscale is already loaded from " + loadedPath);
         }
+#ifdef __linux__
+        if (requireChildWatcher) child_watcher::checkAlternateStack();
+#endif
         return nullptr;
     } catch (const std::exception& e) {
         napi_throw_error(env, nullptr, e.what());
@@ -358,11 +384,14 @@ NAPI_MODULE_INIT() {
         check(napi_add_env_cleanup_hook(env, cleanup, context));
         check(napi_unref_threadsafe_function(env, context->completions));
         napi_property_descriptor methods[] = {
+#ifdef __linux__
+            {"prepareChildWatcher", nullptr, prepareChildWatcher, nullptr, nullptr, nullptr, napi_default, nullptr},
+#endif
             {"open", nullptr, openLibrary, nullptr, nullptr, nullptr, napi_default, nullptr},
             {"call", nullptr, invoke<false>, nullptr, nullptr, nullptr, napi_default, context},
             {"request", nullptr, invoke<true>, nullptr, nullptr, nullptr, napi_default, context},
         };
-        check(napi_define_properties(env, exports, 3, methods));
+        check(napi_define_properties(env, exports, sizeof(methods) / sizeof(methods[0]), methods));
         return exports;
     } catch (const std::exception& error) {
         napi_throw_error(env, nullptr, error.what());

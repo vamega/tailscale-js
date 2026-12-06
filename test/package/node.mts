@@ -1,6 +1,7 @@
 import { TailscaleNode, type TailscaleConfig } from 'tailscale-js'
 import { tailscale_getips, tailscale_listen_funnel } from 'tailscale-js/libtailscale'
 
+await import('tailscale-js/preload')
 const machine = new TailscaleNode({ controlURL: 'http://localhost', ephemeral: true })
 const status = await machine.status()
 status.BackendState.toLowerCase()

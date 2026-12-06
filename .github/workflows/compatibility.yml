@@ -69,6 +69,9 @@ jobs:
         with:
           node-version: '22.0.0'
       - run: npm ci --ignore-scripts && npm run build && npm test
+      - name: Verify the Linux child watcher on the oldest supported Node
+        if: startsWith(matrix.os, 'ubuntu')
+        run: bash test/signals/run.sh
       - name: Exercise the addon under unsuppressed Node sanitizers
         if: matrix.os == 'ubuntu-24.04'
         run: bash test/sanitizers/run.sh node
@@ -86,8 +89,8 @@ jobs:
         with:
           node-version: '26.x'
           check-latest: true
-      - name: Verify the opt-in Node child watcher with the real Go library
-        if: matrix.os == 'ubuntu-24.04'
+      - name: Verify Linux Node child processes and worker-first startup
+        if: startsWith(matrix.os, 'ubuntu')
         run: bash test/signals/run.sh
       - run: node --version && npm test
       - uses: oven-sh/setup-bun@v2
@@ -122,7 +125,7 @@ jobs:
           persist-credentials: false
       - uses: cachix/install-nix-action@v32
       - name: Build the pinned fixture and run the suite in the Node 22 devshell
-        run: nix develop ./nix#node22 -c bash -ec 'npm ci --ignore-scripts && npm run build && npm test && npm run test:bun'
+        run: nix develop ./nix#node22 -c bash -ec 'npm ci --ignore-scripts && npm run build && bash test/signals/run.sh && npm test && npm run test:bun'
 
   upstream:
     needs: revisions

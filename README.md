@@ -46,13 +46,13 @@ The companion Nix job packages the candidate with the pinned Nix compiler, libc 
 
 Node 26.14.0 on Linux x64 intermittently aborted inside Go during enrollment with the pinned library. Local tracing and an independent Go shared library reproduced a conflict with libuv's child watcher. When the watcher starts after Go loads, it can install a `SIGCHLD` handler without `SA_ONSTACK`. A child exit can then run that handler on a small Go stack. The hosted crash had a consistent stack trace. [Hosted failure](https://github.com/vamega/tailscale-js/actions/runs/47603319801/job/145936298150) · [Go signal requirements](https://go.dev/pkg/os/signal/#hdr-Non_Go_programs_that_call_Go_code)
 
-If you own the Node process, you can register a persistent child watcher **before any Go shared library loads**, including libraries loaded by workers. Place the following in an application preload file such as `tailscale-signals.cjs`, then start Node with `node --require ./tailscale-signals.cjs app.mjs` and keep the listener registered until exit.
+On Linux Node, the first main-thread use of either public API registers an unreferenced libuv child watcher on the main event loop before opening libtailscale. Go sets `SA_ONSTACK` on that existing handler during initialization. The addon checks the handler and flag when it opens the library. The watcher adds no threads, stays active until main-environment cleanup, and survives `process.removeAllListeners('SIGCHLD')`. Node continues to reap its children and a process can exit normally with the watcher's handle open.
 
-```js
-if (process.platform === 'linux') process.on('SIGCHLD', () => {})
-```
+**If a worker is the first caller, preload the package on the main thread.** Start the application with `node --import=tailscale-js/preload app.mjs`, or run `await import("tailscale-js/preload")` on the main thread before starting workers. The preload prepares the addon without opening the Go library. Workers must use the same addon file as the main thread. A worker that calls first without this setup receives an error before Go loads. Existing applications that use libtailscale only from a worker need this startup change.
 
-Go can then configure the existing handler to use the alternate stack. CI checks the handler after loading libtailscale, while a real child is active and after it exits, then runs the native integration suite. Run `bash test/signals/run.sh` in a Linux devshell to reproduce that check. This opt-in covers `SIGCHLD` in a process whose other native modules preserve the handler. Other signals and runtimes need separate qualification.
+Prepare the watcher before loading other Go shared libraries or starting workers that install their own signal watchers. The addon rejects an already-loaded libtailscale and rejects inherited ignored/custom dispositions or a child watcher it cannot associate with the main loop. Applications with native signal handlers must preserve the libuv registration for the lifetime of Go. Additional Go libraries and native handlers are under the host application's control. The binding handles `SIGCHLD` only. For other signals, including `SIGTERM`, the host must follow Go's signal requirements when adding or replacing handlers. Hosts requiring independent control over these dispositions can run the binding in a separate process.
+
+Run `bash test/signals/run.sh` in the Linux devshell to check ordinary startup, worker-first use and teardown, late child reaping and rejection of incompatible host configurations.
 
 ### Qualify a dependency update
 
@@ -134,7 +134,7 @@ Build the Node-API addon and use the matching upstream libtailscale shared libra
 
 ## Low-level binding
 
-`tailscale-js/libtailscale` exposes synchronous C-style functions with the existing `{ success, value | error }` result convention. Call blocking operations on a dedicated worker. Keep a handle on one thread, transfer each connection fd to exactly one owner, and release raw listener/connection descriptors with `fs.closeSync` if they have not been given to a socket. Shut down machine handles with `tailscale_close`. The fork-specific Funnel listener has no matching official symbol. Use the Bun `funnel()` adapter for that facility.
+`tailscale-js/libtailscale` exposes synchronous C-style functions with the existing `{ success, value | error }` result convention. Call blocking operations on a dedicated worker. On Linux Node, start the main thread with `--import=tailscale-js/preload` if the worker makes the first call. Keep a handle on one thread, transfer each connection fd to exactly one owner, and release raw listener/connection descriptors with `fs.closeSync` if they have not been given to a socket. Shut down machine handles with `tailscale_close`. The fork-specific Funnel listener has no matching official symbol. Use the Bun `funnel()` adapter for that facility.
 
 ## Test
 

@@ -32,7 +32,7 @@ Select another Node major with `nix develop path:./nix#node22`, `#node24` or `#n
 
 The supported minimums are Node 22.0.0 and Bun 1.4.4. On Linux x64, Bun 1.4.2 and 1.4.3 hung while terminating a worker with an outstanding native accept. Bun 1.4.4 completed that regression test and the full suite.
 
-The GitHub Actions workflow builds a baseline addon on each host and runs it on Node 22.0.0, current 22.x, 24.x and 26.x, the newest Node release, and Bun 1.4.4 and latest. Its runner matrix covers Linux x64, Linux arm64 and macOS arm64. Pushes and pull requests exercise the baseline, and a weekly run picks up runtime releases. The Linux Nix job also exercises the standalone pinned shell.
+The GitHub Actions workflow builds a baseline addon on each host and runs it on Node 22.0.0, current 22.x, 24.x and 26.x, the newest Node release, and Bun 1.4.4 and latest. Its runner matrix covers Linux x64, Linux arm64 and macOS arm64. Pushes to main and pull requests exercise the baseline, and a weekly run picks up runtime releases. The Linux Nix job also exercises the standalone pinned shell.
 
 A nightly job resolves upstream libtailscale HEAD to a SHA. If it differs from the baseline, CI first runs the existing addon against that shared library, then recompiles against the candidate headers and reruns both runtime suites. A manual dispatch accepts an exact upstream SHA for testing older or newer revisions. Promote a passing revision by reviewing and committing a lockfile update. In a fork, enable Actions and place the workflow on its default branch to activate the schedules.
 

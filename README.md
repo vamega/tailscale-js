@@ -30,7 +30,7 @@ Select another Node major with `nix develop path:./nix#node22`, `#node24` or `#n
 
 ## Runtime and upstream compatibility
 
-The minimum runtimes qualified on Linux are Node 22.0.0 and Bun 1.4.4. On Linux x64, Bun 1.4.2 and 1.4.3 hung while terminating a worker with an outstanding native accept. Bun 1.4.4 completed that regression test and the full suite.
+The Linux compatibility matrix starts at Node 22.0.0 and Bun 1.4.4. On Linux x64, Bun 1.4.2 and 1.4.3 hung while terminating a worker with an outstanding native accept. Bun 1.4.4 completed that regression test and the full suite.
 
 macOS arm64 has an open data-integrity failure with the pinned libtailscale (`da5e102`). When multiple private peers send short requests and half-close, the receiving process can see EOF with bytes missing. The raw C API reproduces this before JavaScript adopts the descriptor. Retaining each sender descriptor until receipt preserved the queued bytes in an experiment. Serializing delivery also limited the backlog and a listener test timed out. Treat macOS as experimental. [Hosted regression](https://github.com/vamega/tailscale-js/actions/runs/47602370439) · [Reproducer and experimental results](https://github.com/vamega/tailscale-js/blob/834aa21/test/macos-stream-probe.md)
 
@@ -41,6 +41,18 @@ A nightly job resolves upstream libtailscale HEAD to a SHA. If it differs from t
 The drop-in check also repeats concurrent peer startup and transfer in fresh Node processes. In local testing of the earlier libtailscale `0f16785` (Tailscale 1.104.5, Go 1.27.3), one Node 26.14 run aborted in the Go runtime during multi-peer startup. The full rerun and three additional peer trials passed, as did the Bun 1.4.4 native suite. The cause remains open.
 
 The companion Nix job packages the candidate with the pinned Nix compiler, libc and release build recipe, then runs real peer transfers on Node and Bun. From the devshell, reproduce its package build with `bash nix/build-candidate.sh /path/to/libtailscale FULL_COMMIT_SHA`. The script vendors dependencies using upstream's committed checksums, prints the dependency hash for a future pin update, and builds the library in a Nix derivation. If upstream needs a newer Go compiler, the Nix job reports the incompatibility while the ordinary runner can still test with upstream's specified Go version.
+
+### Child processes on Linux Node
+
+Node 26.14.0 on Linux x64 intermittently aborted inside Go during enrollment with the pinned library. Local tracing and an independent Go shared library reproduced a conflict with libuv's child watcher. When the watcher starts after Go loads, it can install a `SIGCHLD` handler without `SA_ONSTACK`. A child exit can then run that handler on a small Go stack. The hosted crash had a consistent stack trace. [Hosted failure](https://github.com/vamega/tailscale-js/actions/runs/47603319801/job/145936298150) · [Go signal requirements](https://go.dev/pkg/os/signal/#hdr-Non_Go_programs_that_call_Go_code)
+
+If you own the Node process, you can register a persistent child watcher **before any Go shared library loads**, including libraries loaded by workers. Place the following in an application preload file such as `tailscale-signals.cjs`, then start Node with `node --require ./tailscale-signals.cjs app.mjs` and keep the listener registered until exit.
+
+```js
+if (process.platform === 'linux') process.on('SIGCHLD', () => {})
+```
+
+Go can then configure the existing handler to use the alternate stack. CI checks the handler after loading libtailscale, while a real child is active and after it exits, then runs the native integration suite. Run `bash test/signals/run.sh` in a Linux devshell to reproduce that check. This opt-in covers `SIGCHLD` in a process whose other native modules preserve the handler. Other signals and runtimes need separate qualification.
 
 ### Qualify a dependency update
 

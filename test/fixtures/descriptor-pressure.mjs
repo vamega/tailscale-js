@@ -22,8 +22,13 @@ try {
   assert.throws(() => binding.call('logfd', node, input), /too many open files/i)
   await assert.rejects(binding.callAsync('waitReadable', input), /too many open files/i)
   closeSync(fill.pop())
-  // Just one spare descriptor is enough for a successful retry. The native
-  // wait duplicates it, polls the input and releases its duplicate.
+  // The binding needs one spare descriptor. During recovery GCC 13's UBSan
+  // additionally opens a pipe to validate std::thread's vptr. At EMFILE that
+  // probe reports even a valid vtable as inaccessible.
+  if (process.env.TAILSCALE_JS_TEST_SANITIZERS === '1') {
+    closeSync(fill.pop())
+    closeSync(fill.pop())
+  }
   for (let i = 0; i < 8; i++) assert.equal(await binding.callAsync('waitReadable', input), true)
   const data = Buffer.alloc(1)
   assert.equal(readSync(input, data), 1)

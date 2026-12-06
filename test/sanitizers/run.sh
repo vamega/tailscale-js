@@ -11,7 +11,7 @@ flags=(-std=c++17 -O1 -g -fno-omit-frame-pointer -fno-sanitize-recover=all
        -fPIC -shared -pthread -I "$headers" -I "${LIBTAILSCALE_INCLUDE_DIR:?set the path to tailscale.h}")
 tests=(./test/native.test.mjs ./test/worker.test.mjs ./test/descriptor-pressure.test.mjs)
 export TAILSCALE_JS_ADDON_PATH="$build/tailscale.node"
-export LC_ALL=C TS_NO_LOGS_NO_SUPPORT=true
+export LC_ALL=C TS_NO_LOGS_NO_SUPPORT=true TAILSCALE_JS_TEST_SANITIZERS=1
 unset TS_AUTHKEY TS_AUTH_KEY
 
 case "${1:-node}" in
@@ -24,6 +24,13 @@ case "${1:-node}" in
     # environment disabling leak checks, cannot silently produce a green run.
     sanitized=(env "LD_PRELOAD=$asan" ASAN_OPTIONS=detect_leaks=1:halt_on_error=1
                LSAN_OPTIONS=exitcode=23 UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1)
+    # Qualify the host separately. Some official Node releases retain an OpenSSL
+    # startup allocation even in an empty process. Keep the addon run unsuppressed.
+    if ! "${sanitized[@]}" node -e '' >"$build/host.log" 2>&1; then
+      cat "$build/host.log" >&2
+      echo 'Empty Node sanitizer control failed. CI uses the official Node 22.0.0 build for this check.' >&2
+      exit 1
+    fi
     status=0
     "${sanitized[@]}" node -e 'require(process.argv[1])' "$build/canary.node" >"$build/canary.log" 2>&1 || status=$?
     if [[ "$status" != 23 ]] || ! grep -q 'Direct leak of 73 byte(s)' "$build/canary.log"; then
